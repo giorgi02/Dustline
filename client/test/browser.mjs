@@ -185,6 +185,7 @@ await run(async () => {
       p95: times[Math.floor(times.length * 0.95)],
     })
     if (process.argv.includes('--round')) {
+      const map = a.state.map
       await p
         .locator('#next')
         .filter({ hasText: /Next match/ })
@@ -194,6 +195,10 @@ await run(async () => {
       await p.waitForSelector('#board', { state: 'hidden', timeout: 12000 })
       assert(a.state.remaining > 19000)
       assert(a.state.scores.every((row) => !row.kills && !row.deaths))
+      // The new round plays on the other map and the browser has loaded it.
+      assert.equal(a.state.map, 1 - map)
+      await sleep(600)
+      await p.screenshot({ path: out + 'next.png' })
       console.log('Verified final standings and restart')
     }
     await b.page.close()

@@ -1,6 +1,6 @@
 # Dustline
 
-An original browser FPS for up to 16 players on a LAN. Every player starts with a rifle, a pistol, a knife and 100 HP. Sirocco is a single desert town with two raised terraces, market alleys, crouch passages and a central courtyard. A five-minute free-for-all is followed by eight seconds of results. Eliminated players return after two seconds. Kills decide the match, then fewer deaths. Identical scores share rank.
+An original browser FPS for up to 16 players on a LAN. Every player starts with a rifle, a pistol, a knife and 100 HP. Rounds alternate between two desert towns. Sirocco is compact, with two raised terraces, market alleys, crouch passages and a central courtyard. Khamsin covers about two and a half times the ground, with eight housing blocks around a plaza, four arched gates and long outer streets. A five-minute free-for-all is followed by eight seconds of results, then the next map loads. Eliminated players return after two seconds. Kills decide the match, then fewer deaths. Identical scores share rank.
 
 ![Sirocco in the Windows browser test](docs/sirocco.png)
 
@@ -86,4 +86,4 @@ The load utility accepts CLIENTS (1–16), SECONDS_TO_RUN (default 15, use 311 f
 - [Benchmarks and limitations](docs/performance.md) distinguishes host measurements from physical LAN testing.
 - [Title artwork](docs/art.md) records the generation prompt. Meshy generated the weapon models from the [selected artwork](art/meshy/selection.png). Gloves, environment textures and all audio are generated locally, so the game plays offline. `client/src/synth.ts` synthesizes the gunshots, knife swing and footsteps. Three.js, Anton and Barlow Condensed notices ship with the build.
 
-Server modules are in `server/src`, client and test tools in `client/src` and `client/test`. Tune movement, weapon damage and delays in `shared/rules.json`. Level geometry and spawn positions live in `shared/sirocco.json`. Rebuild both sides together.
+Server modules are in `server/src`, client and test tools in `client/src` and `client/test`. Tune movement, weapon damage and delays in `shared/rules.json`. Level geometry and spawn positions live in `shared/sirocco.json` and `shared/khamsin.json`. To add a map, list its file in `server/src/world.rs` and `client/src/physics.ts` in the same order. Rebuild both sides together.

@@ -34,17 +34,21 @@ pub struct Weapon {
     pub range: f32,
 }
 #[derive(Deserialize)]
-struct Map {
+pub struct Map {
+    pub name: String,
     boxes: Vec<(String, f32, f32, f32, f32, f32, f32)>,
     spawns: Vec<V>,
 }
 pub static R: LazyLock<Rules> =
     LazyLock::new(|| serde_json::from_str(include_str!("../../shared/rules.json")).unwrap());
-static MAP: LazyLock<Map> =
-    LazyLock::new(|| serde_json::from_str(include_str!("../../shared/sirocco.json")).unwrap());
-pub fn spawns() -> &'static [V] {
-    &MAP.spawns
-}
+/// Rounds rotate through these in order.
+pub static MAPS: LazyLock<[Map; 2]> = LazyLock::new(|| {
+    [
+        include_str!("../../shared/sirocco.json"),
+        include_str!("../../shared/khamsin.json"),
+    ]
+    .map(|json| serde_json::from_str(json).unwrap())
+});
 pub const FIRE: u16 = 128;
 pub const RELOAD: u16 = 256;
 #[derive(Clone, Copy, Default, Debug)]
@@ -93,31 +97,36 @@ pub fn ray(o: V, d: V, min: V, max: V) -> f32 {
     }
     lo
 }
-pub fn trace(o: V, d: V) -> f32 {
-    let mut t = if d[1] < 0. {
-        -o[1] / d[1]
-    } else {
-        f32::INFINITY
-    };
-    for &(_, x, y, z, a, b, c) in &MAP.boxes {
-        t = t.min(ray(o, d, [x, y, z], [a, b, c]))
+impl Map {
+    pub fn spawns(&self) -> &[V] {
+        &self.spawns
     }
-    t
-}
-pub fn clear([x, y, z]: V, h: f32) -> bool {
-    let r = R.radius;
-    !MAP.boxes.iter().any(|&(_, a, b, c, u, v, w)| {
-        x + r > a && x - r < u && z + r > c && z - r < w && y + h > b && y < v
-    })
+    pub fn trace(&self, o: V, d: V) -> f32 {
+        let mut t = if d[1] < 0. {
+            -o[1] / d[1]
+        } else {
+            f32::INFINITY
+        };
+        for &(_, x, y, z, a, b, c) in &self.boxes {
+            t = t.min(ray(o, d, [x, y, z], [a, b, c]))
+        }
+        t
+    }
+    pub fn clear(&self, [x, y, z]: V, h: f32) -> bool {
+        let r = R.radius;
+        !self.boxes.iter().any(|&(_, a, b, c, u, v, w)| {
+            x + r > a && x - r < u && z + r > c && z - r < w && y + h > b && y < v
+        })
+    }
 }
 impl Body {
     pub fn speed(&self) -> f32 {
         self.v[0].hypot(self.v[2])
     }
-    pub fn step(&mut self, i: Input, weapon: usize) {
+    pub fn step(&mut self, i: Input, weapon: usize, map: &Map) {
         let dt = 1. / R.hz as f32;
         let key = |bit: u16| if i.flags & bit != 0 { 1f32 } else { 0. };
-        self.duck = key(32) > 0. || !clear(self.p, R.height);
+        self.duck = key(32) > 0. || !map.clear(self.p, R.height);
         let h = height(self.duck);
         let (s, c) = i.yaw.sin_cos();
         let f = key(1) - key(2);
@@ -156,12 +165,12 @@ impl Body {
             self.v[a] *= scale;
             let mut next = self.p;
             next[a] += self.v[a] * dt;
-            if !clear(next, h) {
+            if !map.clear(next, h) {
                 let mut up = next;
                 up[1] += R.step;
                 let mut top = self.p;
                 top[1] = up[1];
-                if self.ground && clear(up, h) && clear(top, h) {
+                if self.ground && map.clear(up, h) && map.clear(top, h) {
                     next = up
                 } else {
                     self.v[a] = 0.;
@@ -179,7 +188,7 @@ impl Body {
         self.ground = false;
         let r = R.radius;
         let mut floor = 0f32;
-        for &(_, a, b, c, u, v, w) in &MAP.boxes {
+        for &(_, a, b, c, u, v, w) in &map.boxes {
             if x + r <= a || x - r >= u || z + r <= c || z - r >= w {
                 continue;
             }

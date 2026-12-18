@@ -1,5 +1,5 @@
 import type { Snapshot, Shot, Gun } from './protocol.ts'
-import { R } from './physics.ts'
+import { R, maps } from './physics.ts'
 export const $ = (id: string) => document.getElementById(id)!
 const icons: Record<string, string> = {
   user: '<circle cx="12" cy="7" r="4"/><path d="M4 21v-2a6 6 0 016-6h4a6 6 0 016 6v2"/>',
@@ -171,7 +171,11 @@ export function hud(s: Snapshot, id: number, g: Gun, tab: boolean) {
         : 'Draw · ' + winners.length + ' tied'
       : 'Scoreboard',
   )
-  text('next', s.results ? 'Next match in ' + sec + 's' : '')
+  text('place', maps[s.map].name.toUpperCase())
+  text(
+    'next',
+    s.results ? 'Next match on ' + maps[(s.map + 1) % maps.length].name + ' in ' + sec + 's' : '',
+  )
   if (renderedScores === s.scores) return
   renderedScores = s.scores
   const tbody = document.querySelector('tbody')!

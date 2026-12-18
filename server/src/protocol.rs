@@ -65,6 +65,7 @@ pub struct Frame {
     tick: u32,
     time: u16,
     results: bool,
+    map: u8,
     active: u16,
     poses: [Pose; N],
     own: [Local; N],
@@ -77,6 +78,7 @@ impl Frame {
             tick: g.tick,
             time: g.remaining as u16,
             results: g.results.is_some(),
+            map: g.map as u8,
             rate,
             ..Default::default()
         };
@@ -160,7 +162,8 @@ impl Encoder {
                 | ((full as u8) << 1)
                 | ((scores as u8) << 2)
                 | ((me.guns.held as u8) << 3)
-                | ((me.guns.want as u8) << 4),
+                | ((me.guns.want as u8) << 4)
+                | (f.map << 5),
         ]);
         b.extend(f.tick.to_le_bytes());
         b.extend(f.time.to_le_bytes());

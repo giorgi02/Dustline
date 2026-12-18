@@ -1,8 +1,26 @@
 import rules from '../../shared/rules.json' with { type: 'json' }
-import map from '../../shared/sirocco.json' with { type: 'json' }
+import sirocco from '../../shared/sirocco.json' with { type: 'json' }
+import khamsin from '../../shared/khamsin.json' with { type: 'json' }
 import type { Vec, Body, Input, Gun } from './protocol.ts'
 export { rules as R }
-export const boxes = map.boxes as [string, number, number, number, number, number, number][]
+export type Box = [string, number, number, number, number, number, number]
+export type Level = {
+  name: string
+  /** Half extents of the playable ground on X and Z. */
+  size: [number, number]
+  /** Inner radius and building count of the backdrop ring. */
+  skyline: [number, number]
+  palms: [number, number, number][]
+  wires: [number, number, number, number][]
+  boxes: Box[]
+  spawns: Vec[]
+}
+/** In the server's rotation order. A state packet names the current one by index. */
+export const maps = [sirocco, khamsin] as unknown as Level[]
+export let boxes = maps[0].boxes
+export function setMap(index: number) {
+  boxes = maps[index].boxes
+}
 const R = rules,
   dt = 1 / R.hz
 export const speed = (b: Body) => Math.hypot(b.v[0], b.v[2])

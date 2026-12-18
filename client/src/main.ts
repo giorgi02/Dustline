@@ -10,7 +10,7 @@ import {
   type Snapshot,
   type Vec,
 } from './protocol.ts'
-import { predict, R } from './physics.ts'
+import { predict, setMap, maps, R } from './physics.ts'
 import { View } from './render.ts'
 import { loadArmory } from './models.ts'
 import { loadCharacter } from './operator.ts'
@@ -94,6 +94,7 @@ async function status() {
     text('status', 'Server online')
     $('led').className = 'ok'
     text('count', data[1] + ' / 16')
+    text('map', maps[data[2]]?.name || maps[0].name)
   } catch {
     text('status', 'Server offline')
     $('led').className = ''
@@ -263,6 +264,13 @@ setInterval(() => {
 function reconcile(s: Snapshot) {
   const me = s.players[id]
   if (!me) return
+  // A new round can move to the next map. Collision and scenery change before any replay.
+  if (s.map !== state?.map) {
+    setMap(s.map)
+    view!.map(s.map)
+  }
+  // Build the next map behind the standings, where the pause goes unseen.
+  if (s.results && !state?.results) view!.town.ready((s.map + 1) % maps.length)
   const reset = life !== me.life || s.results !== state?.results
   const old = body?.p
   if (reset) {

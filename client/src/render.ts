@@ -9,7 +9,7 @@ export class View {
   renderer: T.WebGLRenderer
   scene = new T.Scene()
   overlay = new T.Scene()
-  cam = new T.PerspectiveCamera(75, 1, 0.04, 130)
+  cam = new T.PerspectiveCamera(75, 1, 0.04, 200)
   vm = new T.PerspectiveCamera(60, 1, 0.015, 4)
   models = [0, 1, 2].map(hands)
   people = Array.from({ length: 16 }, () => soldier())
@@ -29,7 +29,9 @@ export class View {
   stance = 0
   slot = 0
   life = 0
+  town: ReturnType<typeof town>
   sun: T.DirectionalLight
+  level = -1
   fx = true
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new T.WebGLRenderer({
@@ -38,7 +40,9 @@ export class View {
       antialias: false,
     })
     this.renderer.autoClear = false
-    this.sun = town(this.scene)
+    this.town = town(this.scene)
+    this.sun = this.town.sun
+    this.map(0)
     // Shadows are switched on the sun. Toggling the renderer flag leaves compiled materials stale.
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.autoUpdate = false
@@ -48,6 +52,13 @@ export class View {
     rim.position.set(2, 3, -4)
     this.overlay.add(...this.models.map((m) => m.root), this.flash, rim)
     this.scene.add(...this.effects.map((p) => p.mesh))
+  }
+  /** Shows the map a state packet names. The static shadows are drawn again for it. */
+  map(index: number) {
+    if (this.level === index) return
+    this.level = index
+    this.town.show(index)
+    this.renderer.shadowMap.needsUpdate = true
   }
   resize(fov: number, quality: string, res: number, fx: boolean) {
     this.fx = fx
@@ -179,6 +190,8 @@ export class View {
     else this.eye += (stance + b.p[1] - this.eye) * ease
     this.life = life
     cam.position.set(b.p[0] + offset[0], this.eye + offset[1], b.p[2] + offset[2])
+    // The sky dome travels with the camera, so no map outgrows it.
+    this.town.sky.position.copy(cam.position)
     // Recoil at the pitch limit must not tip the camera over the vertical.
     cam.rotation.set(Math.min(pitch + gun.recoil, Math.PI / 2 - 0.01), yaw, 0, 'YXZ')
     this.remote(history, at, id, dt, now)

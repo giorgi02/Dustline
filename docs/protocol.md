@@ -1,6 +1,6 @@
 # Dustline binary protocol v1
 
-The HTTP server hosts the game at `/`. GET `/ws/status` returns two bytes, 128 followed by the live player count. Upgrade `/ws` to WebSocket. Each application message is exactly one binary WebSocket message. Use little-endian integers and IEEE-754 f32, packed without alignment bytes. Bit numbers start at the least significant bit. All offsets below are zero-based. Strings use UTF-8 without a terminator. A length in bytes precedes each name in a roster.
+The HTTP server hosts the game at `/`. GET `/ws/status` returns three bytes, 128 followed by the live player count and the current map index. Upgrade `/ws` to WebSocket. Each application message is exactly one binary WebSocket message. Use little-endian integers and IEEE-754 f32, packed without alignment bytes. Bit numbers start at the least significant bit. All offsets below are zero-based. Strings use UTF-8 without a terminator. A length in bytes precedes each name in a roster.
 
 Axes are X right, Y up, Z toward the viewer. Positions are in metres and velocity in metres per second. Yaw and pitch are signed radians encoded as round(angle × 32767 / π). Yaw zero faces negative Z. Look direction is (−sin(yaw) cos(pitch), sin(pitch), −cos(yaw) cos(pitch)). Weapon indices are 0 rifle, 1 pistol and 2 knife. All durations in game packets use 64 Hz ticks unless labeled otherwise.
 
@@ -31,7 +31,7 @@ Effects are 1 shot or knife strike, 2 reload, 3 switch, 4 step, 5 jump and 6 lan
 | Offset | Type | Field |
 | ---: | --- | --- |
 | 0 | u8 | 131 |
-| 1 | u8 | Bit 0 results phase, bit 1 full update, bit 2 roster included, bit 3 recipient's trigger held, bit 4 recipient's pistol press waiting for its cooldown |
+| 1 | u8 | Bit 0 results phase, bit 1 full update, bit 2 roster included, bit 3 recipient's trigger held, bit 4 recipient's pistol press waiting for its cooldown, bits 5–7 map index |
 | 2 | u32 | Simulation tick |
 | 6 | u16 | Ticks remaining in this phase |
 | 8 | u16 | Measured simulation Hz × 100 |
@@ -51,6 +51,8 @@ Effects are 1 shot or knife strike, 2 reload, 3 switch, 4 step, 5 jump and 6 lan
 Read one 15-byte pose for each set changed bit in increasing slot order. Its fields are u16 life serial, 3 × i16 XYZ in centimetres, i16 yaw, i16 pitch, u8 flags (bit 0 duck, bit 1 grounded), u8 health, u8 equipped weapon. Remove slots absent from the active mask. Retain other unchanged poses. The recipient uses the exact floats in the header to replay unacknowledged commands.
 
 When flag bit 2 is set, replace the roster. Read u8 row count followed by that many rows in official rank order. Each contains u8 slot, u8 rank, u16 kills, u16 deaths, u16 ping in whole milliseconds, u8 name length and that many bytes of UTF-8. In results the rows are frozen at the round boundary and can differ from current membership.
+
+Map index 0 is Sirocco and 1 is Khamsin. Both builds embed the same map files, so only the index is sent. It advances by one, wrapping to zero, in the state that starts a new round. That state also carries a new life serial for every player, and the client swaps collision and scenery before it replays any command.
 
 Each socket has an independent baseline. Deltas compare with the previous encoded state for that socket. Intermediate simulation frames may be skipped before encoding. The initial state and the next transmitted state after 64 ticks include every pose and the whole roster. This relies on reliable ordered delivery. A replacement transport that may lose or reorder frames needs explicit baseline acknowledgments or self-contained frames.
 

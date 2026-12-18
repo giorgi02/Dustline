@@ -156,6 +156,8 @@ pub struct Game {
     pub players: [Option<Player>; N],
     pub results: Option<[Option<Stats>; N]>,
     pub events: Vec<Event>,
+    /// Index into MAPS. The next map loads when a new round starts.
+    pub map: usize,
     serial: u16,
     seed: u32,
 }
@@ -168,6 +170,7 @@ impl Default for Game {
             players: Default::default(),
             results: None,
             events: Vec::with_capacity(48),
+            map: 0,
             serial: 0,
             seed: 0x97acde43,
         }
@@ -226,8 +229,9 @@ impl Game {
     fn spawn(&mut self, id: usize) {
         let mut best = f32::NEG_INFINITY;
         let mut pos = None;
-        for &spot in spawns() {
-            if !clear(spot, R.height) {
+        let map = &MAPS[self.map];
+        for &spot in map.spawns() {
+            if !map.clear(spot, R.height) {
                 continue;
             }
             let mut score = random(&mut self.seed) * 1.4;
@@ -241,7 +245,7 @@ impl Game {
                     break;
                 }
                 nearest = nearest.min(dist);
-                if trace(o, delta) >= 1. {
+                if map.trace(o, delta) >= 1. {
                     score -= (25. - dist).max(3.)
                 }
             }
@@ -286,6 +290,7 @@ impl Game {
             if self.results.is_some() {
                 self.results = None;
                 self.remaining = ROUND;
+                self.map = (self.map + 1) % MAPS.len();
                 for p in self.players.iter_mut().flatten() {
                     p.hp = 0;
                     p.stats.kills = 0;
@@ -309,6 +314,7 @@ impl Game {
         if self.results.is_some() {
             return;
         }
+        let map = &MAPS[self.map];
         let mut fire = 0u16;
         for id in 0..N {
             let Some(p) = self.players[id].as_mut() else {
@@ -329,6 +335,7 @@ impl Game {
                                 ..p.input
                             },
                             p.guns.slot as usize,
+                            map,
                         )
                     }
                 }
@@ -376,7 +383,7 @@ impl Game {
                 let old = p.body;
                 // Never suspend gravity while waiting for delayed commands.
                 if !p.body.ground || p.idle == 0 || p.idle > 3 {
-                    p.body.step(cmd, p.guns.slot as usize)
+                    p.body.step(cmd, p.guns.slot as usize, map)
                 } else {
                     p.credit = (p.credit + 1).min(3)
                 }
@@ -470,7 +477,7 @@ impl Game {
         let (v, u) = aim.min(FRAC_PI_2 - 0.001).sin_cos();
         let d = [-s * u, v, -c * u];
         p.guns.recoil = (p.guns.recoil + w.kick * if p.body.duck { 0.76 } else { 1. }).min(0.078);
-        let mut dist = trace(o, d).min(w.range);
+        let mut dist = MAPS[self.map].trace(o, d).min(w.range);
         let mut victim = NONE;
         let mut head = false;
         let (ping, lag) = (p.stats.ping, p.lag);

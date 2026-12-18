@@ -101,16 +101,29 @@ fn state_delta_recovery_and_event() {
 }
 #[test]
 fn seats_and_spawns() {
-    assert!(spawns().iter().all(|&s| clear(s, R.height)));
     let mut g = setup();
     for i in 2..N {
         assert_eq!(g.join("Test".into()), Some(i))
     }
-    for (i, p) in g.players.iter().flatten().enumerate() {
-        assert_eq!(p.hp, 100);
-        assert!(clear(p.body.p, R.height));
-        for q in g.players.iter().flatten().skip(i + 1) {
-            assert!(length(sub(q.body.p, p.body.p)) >= 1.3)
+    for (index, map) in MAPS.iter().enumerate() {
+        assert!(map.spawns().len() >= N);
+        assert!(map.spawns().iter().all(|&s| map.clear(s, R.height)));
+        g.map = index;
+        for id in 0..N {
+            place(&mut g, id, [0., 20., 0.]);
+            g.players[id].as_mut().unwrap().hp = 0
+        }
+        for id in 0..N {
+            g.players[id].as_mut().unwrap().wake = g.tick + 1
+        }
+        g.step();
+        for (i, p) in g.players.iter().flatten().enumerate() {
+            assert_eq!(p.hp, 100);
+            assert!(map.clear(p.body.p, R.height));
+            assert!(map.spawns().contains(&p.body.p));
+            for q in g.players.iter().flatten().skip(i + 1) {
+                assert!(length(sub(q.body.p, p.body.p)) >= 1.3)
+            }
         }
     }
     assert!(g.join("Full".into()).is_none());
@@ -126,29 +139,29 @@ fn bounds_movement_stairs_and_air() {
         ..Default::default()
     };
     for _ in 0..60 {
-        b.step(cmd(1, 2, 0), 0)
+        b.step(cmd(1, 2, 0), 0, &MAPS[0])
     }
     assert_eq!(b.p[1], 2.);
     assert!(b.ground);
-    b.step(cmd(2, 18, 0), 0);
+    b.step(cmd(2, 18, 0), 0, &MAPS[0]);
     assert!(!b.ground && b.v[1] > 0.);
     let forward = b.v[2];
-    b.step(cmd(3, 8, 0), 0);
+    b.step(cmd(3, 8, 0), 0, &MAPS[0]);
     assert!(b.v[0] > 0. && b.v[2] >= forward);
     b.p = [-21., 0., -19.];
     b.v = [0.; 3];
     b.ground = true;
     for _ in 0..15 {
-        b.step(cmd(4, 5, 0), 0)
+        b.step(cmd(4, 5, 0), 0, &MAPS[0])
     }
     assert!((b.speed() - R.weapons[0].speed).abs() < 0.001);
     for _ in 0..600 {
-        b.step(cmd(5, 5, 0), 0)
+        b.step(cmd(5, 5, 0), 0, &MAPS[0])
     }
     assert!(b.p[0] >= -24. + R.radius && b.p[2] >= -22. + R.radius && b.p[1] == 0.);
-    b.step(cmd(6, 32, 0), 0);
+    b.step(cmd(6, 32, 0), 0, &MAPS[0]);
     assert!(b.duck);
-    b.step(cmd(7, 0, 0), 0);
+    b.step(cmd(7, 0, 0), 0, &MAPS[0]);
     assert!(!b.duck)
 }
 #[test]
@@ -158,10 +171,10 @@ fn headroom_and_exit() {
         ground: true,
         ..Default::default()
     };
-    b.step(cmd(1, 0, 0), 0);
+    b.step(cmd(1, 0, 0), 0, &MAPS[0]);
     assert!(b.duck);
     for _ in 0..60 {
-        b.step(cmd(2, 1, 0), 0)
+        b.step(cmd(2, 1, 0), 0, &MAPS[0])
     }
     assert!(!b.duck && b.p[2] < -6.4);
 }
@@ -457,4 +470,14 @@ fn timer_results_ties_and_restart() {
     assert!(g.results.is_none());
     assert_eq!(me(&g).stats.kills, 0);
     assert_eq!(me(&g).stats.deaths, 0);
+    // The next round plays on the following map and the state flags carry its index.
+    assert_eq!(g.map, 1);
+    assert!(MAPS[1].spawns().contains(&me(&g).body.p));
+    assert_eq!(Encoder::default().encode(&Frame::new(&g, 6400), 0)[1], 38);
+    g.remaining = 1;
+    g.step();
+    g.remaining = 1;
+    g.step();
+    assert_eq!(g.map, 0);
+    assert!(MAPS[0].spawns().contains(&me(&g).body.p));
 }

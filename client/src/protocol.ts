@@ -141,6 +141,7 @@ export class Decoder {
       full: !!(flags & 2),
       held: !!(flags & 8),
       want: !!(flags & 16),
+      map: flags >> 5,
       tick,
       remaining,
       hz,

@@ -3,8 +3,7 @@ import assert from 'node:assert/strict'
 import WebSocket from 'ws'
 import { once } from 'node:events'
 import { Decoder, join, input, scale } from '../src/protocol.ts'
-import { step, speed, predict, clear, R, boxes } from '../src/physics.ts'
-import map from '../../shared/sirocco.json' with { type: 'json' }
+import { step, speed, predict, clear, setMap, maps, R } from '../src/physics.ts'
 import { run, sleep, url, base } from './harness.mjs'
 import { traffic } from './load.mjs'
 const cmd = (flags = 0) => ({ flags, seq: 1, weapon: 0, yaw: 0, pitch: 0 })
@@ -36,30 +35,37 @@ test('fixed step motion, crouch passage, stairs and diagonal cap', () => {
   for (let n = 0; n < 60; n++) step(c, cmd(1), 0)
   assert(!c.duck)
 })
-test('all spawns connect through walkable routes including both stairs', () => {
-  const visited = new Map()
-  const queue = [map.spawns[0]]
-  const r = R.radius
-  // Flood a 25 cm grid. Limit both climb and descent so routes work both ways.
-  while (queue.length) {
-    let [x, y, z] = queue.pop()
-    const key = x + ',' + z
-    if (visited.has(key) || Math.abs(x) >= 24 || Math.abs(z) >= 22) continue
-    let ground = 0
-    for (const b of boxes) {
-      if (b[2] === 0 && x + r > b[1] && z + r > b[3] && x - r < b[4] && z - r < b[6])
-        ground = Math.max(ground, b[5])
+test('all spawns of every map connect through walkable routes including the stairs', (t) => {
+  t.after(() => setMap(0))
+  for (const [index, map] of maps.entries()) {
+    setMap(index)
+    const visited = new Map()
+    const queue = [map.spawns[0]]
+    const r = R.radius
+    // Flood a 25 cm grid. Limit both climb and descent so routes work both ways.
+    while (queue.length) {
+      let [x, y, z] = queue.pop()
+      const key = x + ',' + z
+      if (visited.has(key) || Math.abs(x) >= map.size[0] || Math.abs(z) >= map.size[1]) continue
+      let ground = 0
+      for (const b of map.boxes) {
+        if (b[2] === 0 && x + r > b[1] && z + r > b[3] && x - r < b[4] && z - r < b[6])
+          ground = Math.max(ground, b[5])
+      }
+      if (Math.abs(ground - y) > R.step || !clear([x, ground, z], R.height)) continue
+      visited.set(key, ground)
+      queue.push(
+        [x + 0.25, ground, z],
+        [x - 0.25, ground, z],
+        [x, ground, z + 0.25],
+        [x, ground, z - 0.25],
+      )
     }
-    if (Math.abs(ground - y) > R.step || !clear([x, ground, z], R.height)) continue
-    visited.set(key, ground)
-    queue.push(
-      [x + 0.25, ground, z],
-      [x - 0.25, ground, z],
-      [x, ground, z + 0.25],
-      [x, ground, z - 0.25],
-    )
+    assert(map.spawns.length >= 16)
+    assert(map.spawns.some((p) => p[1] > 0))
+    for (const [x, y, z] of map.spawns)
+      assert.equal(visited.get(x + ',' + z), y, map.name + ' spawn ' + x + ',' + z)
   }
-  for (const [x, y, z] of map.spawns) assert.equal(visited.get(x + ',' + z), y, 'spawn ' + x + ',' + z)
 })
 test('prediction mirrors fire interval and magazine', () => {
   const gun = {
@@ -107,6 +113,7 @@ test(
           s = first.state
         assert.equal(s.players.filter(Boolean).length, 16)
         assert(first.full > 0 && s.scores.every((row) => row.rank === 1))
+        assert.equal(s.map, 0)
         const rejected = new WebSocket(url)
         await once(rejected, 'open')
         const reply = once(rejected, 'message')
@@ -130,7 +137,7 @@ test(
         await sleep(70)
         assert.deepEqual(
           [...new Uint8Array(await (await fetch(base + '/ws/status')).arrayBuffer())],
-          [128, 0],
+          [128, 0, 0],
         )
       } finally {
         for (const c of clients) c.ws.close()

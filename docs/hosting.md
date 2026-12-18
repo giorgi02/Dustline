@@ -17,6 +17,8 @@ $env:DUST_SNAPSHOTS = "24"
 
 Use the host adapter's IPv4 address instead of 0.0.0.0 to restrict listening to that interface. Use 127.0.0.1 for local-only tests. The supported snapshot range is 20–32. Simulation stays at 64 Hz.
 
+Rounds alternate between Sirocco and the larger Khamsin. The server starts on Sirocco. Set `$env:DUST_MAP = "Khamsin"` before launch to start on the other map.
+
 ## If a second computer cannot connect
 
 Use the same LAN with client isolation disabled. Check the computer's current address and that the console is still running. If Windows Firewall prompts, allow the app on your private network. Alternatively, in Windows Defender Firewall with Advanced Security, create a new inbound rule for TCP on the configured local port, choose Allow, limit it to the Private profile and, in rule properties under Scope, restrict remote addresses to Local subnet. Remove the rule when no longer needed. There is no UDP port to open. This build provides plain HTTP and WebSocket with no accounts or encryption. Host on a trusted LAN and keep the port off the public internet.

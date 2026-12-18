@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { boxes } from './physics.ts'
+import { maps, type Box, type Level } from './physics.ts'
 import { Batch, stone, lights } from './geometry.ts'
 let seed = 1788
 const rand = () => (seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296
@@ -46,14 +46,12 @@ function texture(kind: string) {
   t.anisotropy = 4
   return t
 }
+/** Sun, sky and fog are shared. Each map's geometry is built on first use and kept. */
 export function town(scene: T.Scene) {
   const sun = lights(scene, 2.32)
   sun.castShadow = true
-  Object.assign(sun.shadow.camera, { left: -36, right: 36, top: 34, bottom: -34, near: 1, far: 96 })
-  sun.shadow.camera.updateProjectionMatrix()
   sun.shadow.mapSize.set(2048, 2048)
   sun.shadow.bias = -0.00045
-  sun.shadow.normalBias = 0.035
   scene.fog = new T.FogExp2(0xffe1bb, 0.0115)
   const sky = new T.Mesh(
     new T.SphereGeometry(100, 32, 20),
@@ -67,12 +65,53 @@ export function town(scene: T.Scene) {
     }),
   )
   scene.add(sky)
+  const built: T.Group[] = []
+  let shown: T.Group | undefined
+  const ready = (index: number) => (built[index] ??= build(maps[index]))
+  function show(index: number) {
+    shown?.removeFromParent()
+    scene.add((shown = ready(index)))
+    // The shadow frustum grows with the map. Sirocco is the reference size.
+    const [hx, hz] = maps[index].size,
+      k = Math.max(hx / 24, hz / 22)
+    sun.position.set(-24 * k, 36 * k, 16 * k)
+    Object.assign(sun.shadow.camera, {
+      left: -36 * k,
+      right: 36 * k,
+      top: 34 * k,
+      bottom: -34 * k,
+      near: 1,
+      far: 96 * k,
+    })
+    sun.shadow.camera.updateProjectionMatrix()
+    sun.shadow.normalBias = 0.035 * k
+  }
+  return { sun, sky, ready, show }
+}
+function build(level: Level) {
+  // The same seed every time, so a map looks the same whenever it is built.
+  seed = 1788
+  const scene = new T.Group(),
+    boxes = level.boxes,
+    [hx, hz] = level.size,
+    houses = boxes.filter((b) => b[0] === 'house')
+  // True when another house stands against most of a wall, where doors and windows would be buried.
+  // The wall faces along axis 0 (X) or 2 (Z), point lies just outside it, lo to hi is its width.
+  const buried = (self: Box, axis: 0 | 2, point: number, lo: number, hi: number) =>
+    houses.some(
+      (o) =>
+        o !== self &&
+        o[5] >= 4.9 &&
+        (o[1 + axis] as number) < point &&
+        point < (o[4 + axis] as number) &&
+        Math.min(hi, o[6 - axis] as number) - Math.max(lo, o[3 - axis] as number) >= 0.8 * (hi - lo),
+    )
   const floor = new Batch(),
     brick = new Batch(),
     wall = new Batch(),
     wood = new Batch(),
     deco = new Batch()
-  floor.box(0xffdaa0, 0, -0.11, 0, 52, 0.22, 48, 0, 0, 0, 5)
+  floor.box(0xffdaa0, 0, -0.11, 0, hx * 2 + 4, 0.22, hz * 2 + 4, 0, 0, 0, 5)
   floor.add(scene, texture('sand'))
   const trim = 0xeec797,
     brown = 0x664430,
@@ -136,7 +175,8 @@ export function town(scene: T.Scene) {
       }
     }
   }
-  for (const [tag, x, y, z, a, b, c] of boxes) {
+  for (const box of boxes) {
+    const [tag, x, y, z, a, b, c] = box
     const X = (x + a) / 2,
       Y = (y + b) / 2,
       Z = (z + c) / 2,
@@ -190,10 +230,10 @@ export function town(scene: T.Scene) {
       deco.box(trim, X, b - 0.16, Z, w + 0.23, 0.23, d + 0.23)
       deco.box(brown, X, b - 0.36, Z, w + 0.08, 0.075, d + 0.08)
       if (y === 0) {
-        if (c < 22) facade(X, c, 0, w, h)
-        if (z > -22) facade(X, z, Math.PI, w, h)
-        if (a < 24) facade(a, Z, Math.PI / 2, d, h)
-        if (x > -24) facade(x, Z, -Math.PI / 2, d, h)
+        if (c < hz && !buried(box, 2, c + 0.05, x, a)) facade(X, c, 0, w, h)
+        if (z > -hz && !buried(box, 2, z - 0.05, x, a)) facade(X, z, Math.PI, w, h)
+        if (a < hx && !buried(box, 0, a + 0.05, z, c)) facade(a, Z, Math.PI / 2, d, h)
+        if (x > -hx && !buried(box, 0, x - 0.05, z, c)) facade(x, Z, -Math.PI / 2, d, h)
       }
       // Merlons sink 5 cm into the roof, so they sit 1 cm inside the wall face instead of sharing its plane.
       for (let k = x + 0.32; k < a; k += 1.3)
@@ -228,7 +268,7 @@ export function town(scene: T.Scene) {
             const t = ((j + 0.5) * Math.PI) / 17
             deco.box(
               j % 2 ? stone : 0xe2ae70,
-              2.51 * Math.cos(t),
+              X + 2.51 * Math.cos(t),
               2.59 + 1.93 * Math.sin(t),
               side,
               0.54,
@@ -239,15 +279,15 @@ export function town(scene: T.Scene) {
               t,
             )
           }
-          for (const s of [-1, 1]) deco.box(trim, s * 2.56, 1.36, side, 0.5, 2.72, 0.18)
+          for (const s of [-1, 1]) deco.box(trim, X + s * 2.56, 1.36, side, 0.5, 2.72, 0.18)
         }
       }
     }
   }
   // Exterior skyline and date palms
-  for (let i = 0; i < 54; i++) {
+  for (let i = 0; i < level.skyline[1]; i++) {
     const a = i * 2.4,
-      r = 38 + rand() * 13,
+      r = level.skyline[0] + rand() * 13,
       h = 6 + rand() * 12,
       x = Math.cos(a) * r,
       z = Math.sin(a) * r
@@ -255,16 +295,7 @@ export function town(scene: T.Scene) {
     deco.box(stone, x, h, z, 7.4, 0.4, 7.4)
     if (i % 4 === 0) deco.cylinder(0xba7a45, x, h + 2, z, 0.1, 2.5, 4, 8)
   }
-  for (const [x, z, h] of [
-    [-26, -12, 9],
-    [25, 5, 10],
-    [9, 23, 8],
-    [-13, -23, 10],
-    [24, -15, 9],
-    [-25, 16, 11],
-    [-3, 23, 7],
-    [20, -23, 8],
-  ]) {
+  for (const [x, z, h] of level.palms) {
     deco.cylinder(brown, x, h / 2, z, 0.19, 0.34, h)
     for (let j = 0; j < 14; j++) {
       const t = j * 2.4,
@@ -286,12 +317,7 @@ export function town(scene: T.Scene) {
       }
     }
   }
-  for (const [x, z, a, b] of [
-    [-9, -10, 11, -11],
-    [12, 9, -14, 10],
-    [-25, -5, -14, 10],
-    [24, 12, 12, -8],
-  ]) {
+  for (const [x, z, a, b] of level.wires) {
     for (const k of [0, 1]) {
       const curve = new T.CatmullRomCurve3([
         new T.Vector3(x, 6, z),
@@ -305,5 +331,5 @@ export function town(scene: T.Scene) {
   wood.add(scene, texture('wood'))
   brick.add(scene, texture('block'))
   deco.add(scene)
-  return sun
+  return scene
 }

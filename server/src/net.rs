@@ -1,4 +1,4 @@
-use crate::{game::*, protocol::*};
+use crate::{game::*, protocol::*, world::MAPS};
 use axum::{
     Router,
     extract::{
@@ -229,12 +229,18 @@ pub async fn run() {
         .parse()
         .expect("DUST_SNAPSHOTS must be 20..32");
     assert!((20..=32).contains(&fps));
+    let first = std::env::var("DUST_MAP").unwrap_or(MAPS[0].name.clone());
+    let map = MAPS
+        .iter()
+        .position(|m| m.name.eq_ignore_ascii_case(first.trim()))
+        .expect("DUST_MAP must be Sirocco or Khamsin");
     let listener = TcpListener::bind(address)
         .await
         .expect("Unable to bind DUST_BIND");
     let port = listener.local_addr().unwrap().port();
     println!(
-        "\nDUSTLINE  /  Sirocco  /  Free-for-all deathmatch\n16 players   300 seconds   64 Hz   {fps} snapshots/s"
+        "\nDUSTLINE  /  {}  /  Free-for-all deathmatch\n16 players   300 seconds   64 Hz   {fps} snapshots/s",
+        MAPS.each_ref().map(|m| m.name.as_str()).join(" and ")
     );
     if address.ip().is_unspecified() || address.ip().is_loopback() {
         println!("Local URL  http://localhost:{port}")
@@ -249,8 +255,10 @@ pub async fn run() {
         }
     }
     println!("Press Ctrl+C to stop\n");
+    let mut game = Game::default();
+    game.map = map;
     let room = Room {
-        game: Default::default(),
+        game: Arc::new(Mutex::new(game)),
         frames: watch::channel(Default::default()).0,
         effects: broadcast::channel(128).0,
         stop: watch::channel(false).0,
@@ -265,7 +273,8 @@ pub async fn run() {
             .route(
                 "/ws/status",
                 get(|State(r): State<Room>| async move {
-                    vec![128, r.game.lock().unwrap().count() as u8]
+                    let g = r.game.lock().unwrap();
+                    vec![128, g.count() as u8, g.map as u8]
                 }),
             )
             .fallback(get(files))
