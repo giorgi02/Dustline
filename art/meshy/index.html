@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="ka">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dustline • იარაღის არჩევა</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#121519;color:#f4f1e9;font:15px/1.45 "Segoe UI",Sylfaen,sans-serif}
+main,footer>div{max-width:1296px;margin:auto;padding:0 3vw}header{display:flex;align-items:center;gap:16px;padding:24px 0;border-bottom:1px solid #394049}
+h1{font:italic 900 30px/1 Impact,Arial,sans-serif;margin:0;letter-spacing:1.2px}h1:before{content:"";display:inline-block;width:23px;height:24px;transform:skew(-16deg);background:repeating-linear-gradient(90deg,#ffb035 0 5px,transparent 5px 8px);margin-right:7px}
+p{margin:0;color:#c1c7cb}small{margin-left:auto;color:#c6cdd1;letter-spacing:2px;font:700 13px monospace}
+h2{font-size:17px;display:flex;gap:11px;align-items:center;margin:20px 0 9px}h2 b{color:#ffb035;font:bold 17px monospace}
+section{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none;padding:0}
+article{background:#242a31;border:2px solid transparent;border-radius:6px;overflow:hidden}
+article.chosen{border-color:#ffb035}article.chosen .pick{color:#ffbb47}
+.zoom{display:block;width:100%;position:relative;background:#eff0f2}
+.zoom img{width:100%;height:auto;display:block}
+.zoom i{position:absolute;bottom:8px;right:8px;background:#111820bc;border-radius:50%;width:28px;height:28px;color:white;font:22px/28px Arial;opacity:.8}
+.zoom:hover i{opacity:1;background:#13181f}
+.pick{display:flex;align-items:center;text-align:left;gap:12px;width:100%;padding:9px 12px;color:#eef1f5}
+.pick:hover{background:#343941}.pick b,dialog b,output{font:bold 19px monospace;letter-spacing:1px;color:#ffbc54}
+.pick span{font-size:14px}.pick i{border:1px solid #8b969e;width:21px;height:21px;margin-left:auto;border-radius:50%;font:bold 15px/21px Arial;text-align:center}
+.chosen .pick i{background:#ffb035;border-color:#ffb035;color:#101418}
+footer{position:sticky;bottom:0;background:#191d22f7;margin-top:24px;border-top:1px solid #414850;padding:12px 0;z-index:3}
+footer>div,dialog>div{display:flex;align-items:center;gap:15px;justify-content:space-between}
+output{white-space:nowrap}
+#copy,dialog button{padding:10px 16px;font-weight:bold;background:#ffb035;color:#15191e;border-radius:4px}#copy:disabled{opacity:.45;cursor:default}
+dialog{border:1px solid #545c62;background:#181d23;color:white;padding:0;border-radius:8px;max-width:94vw;max-height:95vh}
+dialog img{display:block;width:auto;height:auto;max-width:92vw;max-height:75vh;object-fit:contain}
+dialog>div{padding:10px}dialog::backdrop{background:#090c10e8}
+dialog a{color:white}button:focus-visible{outline:3px solid #7ddbf5;outline-offset:-3px}
+@media(max-width:800px){header{flex-wrap:wrap;padding:15px 0;gap:9px}header p{order:3;font-size:13px;width:100%}footer p{display:none}.pick{gap:7px;padding:8px}.pick span{font-size:12px}section{gap:7px}#copy{font-size:13px;padding:10px}output{font-size:16px}h1{font-size:26px}}
+@media(max-width:650px){section{grid-template-columns:1fr;gap:12px}main{max-width:455px}h2{margin-top:18px}footer>div{gap:5px}.pick span{font-size:14px}dialog>div{gap:8px;font-size:13px}}
+</style>
+<main><header><h1>DUSTLINE</h1><p>დააჭირე სურათს გასადიდებლად. ასარჩევად მონიშნე კოდი თითოეულ ჯგუფში.</p><small>MESHY / 09</small></header>
+<div id="grid"></div></main>
+<footer><div><output id="codes" aria-live="polite"></output><p>დააკოპირე კოდები და გამომიგზავნე ჩატში.</p><button id="copy" disabled>კოპირება</button></div></footer>
+<dialog><img alt=""><div><b></b><a target="_blank" rel="noopener">ორიგინალი</a><button>დახურვა</button></div></dialog>
+<script>
+const groups=[['A','AR-30','ავტომატი'],['P','K-12','პისტოლეტი'],['K','Talon','დანა']]
+const themes=['უდაბნო','ღამე','კლასიკა']
+const grid=document.querySelector('#grid'),modal=document.querySelector('dialog'),copy=document.querySelector('#copy'),out=document.querySelector('output')
+const selected={}
+for (const [key,model,title] of groups){
+ const h=document.createElement('h2'),row=document.createElement('section')
+ h.innerHTML='<b>'+model+'</b>'+title
+ grid.append(h,row)
+ for (let j=0;j<3;j++){
+  const id=key+(j+1),name=title+' · '+themes[j],card=document.createElement('article')
+  card.innerHTML='<button class="zoom" aria-label="'+id+' გადიდება"><img src="'+id+'.png" alt="'+name+'"><i>+</i></button><button class="pick" data-code="'+id+'"><b>'+id+'</b><span>'+themes[j]+'</span><i></i></button>'
+  card.querySelector('.zoom').onclick=()=>{
+    modal.querySelector('img').src=modal.querySelector('a').href=id+'.png'
+    modal.querySelector('img').alt=name
+    modal.querySelector('b').textContent=id
+    modal.showModal()
+  }
+  card.querySelector('.pick').onclick=()=>{selected[key]=selected[key]===id?null:id;update()}
+  row.append(card)
+ }
+}
+function update(){
+ const list=groups.map(([k])=>selected[k]||k+'–')
+ out.textContent=list.join(' / ')
+ copy.disabled=!groups.every(([k])=>selected[k])
+ copy.textContent='კოპირება'
+ for(const b of document.querySelectorAll('.pick')){
+  const id=b.dataset.code,active=list.includes(id)
+  b.parentElement.classList.toggle('chosen',active)
+  b.setAttribute('aria-pressed',active)
+  b.querySelector('i').textContent=active?'✓':''
+ }
+}
+copy.onclick=async()=>{
+ try{await navigator.clipboard.writeText(out.textContent);copy.textContent='დაკოპირდა'}
+ catch{const r=document.createRange();r.selectNodeContents(out);const s=getSelection();s.removeAllRanges();s.addRange(r);copy.textContent='Ctrl + C'}
+}
+modal.querySelector('button').onclick=()=>modal.close()
+modal.onclick=e=>{if(e.target===modal)modal.close()}
+update()
+</script>
+</html>

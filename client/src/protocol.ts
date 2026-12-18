@@ -1,0 +1,158 @@
+export const scale = 32767 / Math.PI
+export type Vec = [number, number, number]
+export type Input = { seq: number; flags: number; yaw: number; pitch: number; weapon: number }
+export type Body = { p: Vec; v: Vec; duck: boolean; ground: boolean }
+export type Pose = {
+  life: number
+  p: Vec
+  yaw: number
+  pitch: number
+  duck: boolean
+  ground: boolean
+  hp: number
+  slot: number
+}
+export type Score = {
+  id: number
+  rank: number
+  kills: number
+  deaths: number
+  ping: number
+  name: string
+}
+export type Shot = {
+  kind: number
+  actor: number
+  weapon: number
+  victim: number
+  info: number
+  start: Vec
+  end: Vec
+}
+export type Gun = {
+  ammo: number[]
+  reserve: number[]
+  delay: number
+  reload: number
+  recoil: number
+  slot: number
+  held: boolean
+}
+export function join(name: string) {
+  return new Uint8Array([1, ...new TextEncoder().encode(name)])
+}
+export function input(i: Input) {
+  const b = new DataView(new ArrayBuffer(12))
+  b.setUint8(0, 2)
+  b.setUint32(1, i.seq, true)
+  b.setUint16(5, i.flags, true)
+  b.setInt16(7, Math.round(i.yaw * scale), true)
+  b.setInt16(9, Math.round(i.pitch * scale), true)
+  b.setUint8(11, i.weapon)
+  return b.buffer
+}
+const decoder = new TextDecoder()
+export class Decoder {
+  players: (Pose | undefined)[] = new Array(16)
+  scores: Score[] = []
+  read(buffer: ArrayBuffer) {
+    const d = new DataView(buffer)
+    let n = 0
+    const byte = () => d.getUint8(n++),
+      u16 = () => d.getUint16((n += 2) - 2, true),
+      i16 = () => d.getInt16((n += 2) - 2, true),
+      u32 = () => d.getUint32((n += 4) - 4, true),
+      float = () => d.getFloat32((n += 4) - 4, true)
+    const vector = (): Vec => [i16() / 100, i16() / 100, i16() / 100]
+    const triple = (): Vec => [float(), float(), float()]
+    const type = byte()
+    if (type === 129) return { type, id: byte(), hz: byte(), rate: byte() } as const
+    if (type === 130) return { type, nonce: u32() } as const
+    if (type === 255) return { type, reason: byte() } as const
+    if (type === 132)
+      return {
+        type,
+        kind: byte(),
+        actor: byte(),
+        weapon: byte(),
+        victim: byte(),
+        info: byte(),
+        start: vector(),
+        end: vector(),
+      } as const
+    if (type !== 131) throw Error('Unknown packet')
+    const flags = byte(),
+      tick = u32(),
+      remaining = u16(),
+      hz = u16() / 100,
+      active = u16(),
+      changed = u16(),
+      ack = u32()
+    const p = triple(),
+      v = triple(),
+      ammo = [byte(), byte(), byte()],
+      reserve = [byte(), byte(), byte()],
+      delay = byte(),
+      reload = byte(),
+      respawn = byte(),
+      recoil = float()
+    const players = this.players.slice()
+    for (let i = 0; i < 16; i++) {
+      if (!(active & (1 << i))) players[i] = undefined
+      if (changed & (1 << i)) {
+        const life = u16(),
+          p = vector(),
+          yaw = i16() / scale,
+          pitch = i16() / scale,
+          b = byte()
+        players[i] = {
+          life,
+          p,
+          yaw,
+          pitch,
+          duck: !!(b & 1),
+          ground: !!(b & 2),
+          hp: byte(),
+          slot: byte(),
+        }
+      }
+    }
+    if (flags & 4) {
+      const scores: Score[] = []
+      for (let k = byte(); k > 0; k--) {
+        const id = byte(),
+          rank = byte(),
+          kills = u16(),
+          deaths = u16(),
+          ping = u16(),
+          len = byte()
+        const name = decoder.decode(new Uint8Array(buffer, n, len))
+        n += len
+        scores.push({ id, rank, kills, deaths, ping, name })
+      }
+      this.scores = scores
+    }
+    if (n !== buffer.byteLength) throw Error('Bad state length')
+    this.players = players
+    return {
+      type,
+      results: !!(flags & 1),
+      full: !!(flags & 2),
+      tick,
+      remaining,
+      hz,
+      ack,
+      p,
+      v,
+      ammo,
+      reserve,
+      delay,
+      reload,
+      respawn,
+      recoil,
+      players,
+      scores: this.scores,
+    } as const
+  }
+}
+export type Snapshot = Extract<ReturnType<Decoder['read']>, { type: 131 }>

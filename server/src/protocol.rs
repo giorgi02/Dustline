@@ -1,0 +1,190 @@
+use crate::{game::*, world::*};
+use std::f32::consts::PI;
+pub const UNIT: f32 = 32767. / PI;
+pub fn nickname(bytes: &[u8]) -> Option<String> {
+    if !(2..=49).contains(&bytes.len()) || bytes[0] != 1 {
+        return None;
+    }
+    let s = std::str::from_utf8(&bytes[1..]).ok()?.trim();
+    if !(1..=16).contains(&s.chars().count())
+        || !s.chars().all(|c| c.is_alphanumeric() || " ._-".contains(c))
+    {
+        return None;
+    }
+    Some(s.into())
+}
+pub fn input(b: &[u8]) -> Option<Input> {
+    if b.len() != 12 || b[0] != 2 {
+        return None;
+    }
+    let seq = u32::from_le_bytes(b[1..5].try_into().ok()?);
+    let flags = u16::from_le_bytes([b[5], b[6]]);
+    let yaw = i16::from_le_bytes([b[7], b[8]]);
+    let pitch = i16::from_le_bytes([b[9], b[10]]);
+    if flags > 511 || yaw == i16::MIN || pitch.unsigned_abs() > 16200 || b[11] > 2 {
+        return None;
+    }
+    Some(Input {
+        seq,
+        flags,
+        yaw: yaw as f32 / UNIT,
+        pitch: pitch as f32 / UNIT,
+        weapon: b[11],
+    })
+}
+fn coord(out: &mut Vec<u8>, p: V) {
+    for a in p {
+        out.extend(((a * 100.).round() as i16).to_le_bytes())
+    }
+}
+pub fn event(e: &Event) -> Vec<u8> {
+    let mut out = Vec::with_capacity(18);
+    out.extend([132, e.kind, e.actor, e.weapon, e.victim, e.info]);
+    coord(&mut out, e.start);
+    coord(&mut out, e.end);
+    out
+}
+#[derive(Copy, Clone, Default, PartialEq)]
+struct Pose {
+    life: u16,
+    xyz: [i16; 3],
+    aim: [i16; 2],
+    flags: u8,
+    hp: u8,
+    slot: u8,
+}
+#[derive(Copy, Clone, Default)]
+struct Local {
+    seq: u32,
+    body: Body,
+    guns: Guns,
+    respawn: u8,
+}
+#[derive(Default)]
+pub struct Frame {
+    tick: u32,
+    time: u16,
+    results: bool,
+    active: u16,
+    poses: [Pose; N],
+    own: [Local; N],
+    roster: Vec<u8>,
+    pub rate: u16,
+}
+impl Frame {
+    pub fn new(g: &Game, rate: u16) -> Self {
+        let mut f = Self {
+            tick: g.tick,
+            time: g.remaining as u16,
+            results: g.results.is_some(),
+            rate,
+            ..Default::default()
+        };
+        for (i, p) in g.players.iter().enumerate() {
+            let Some(p) = p else { continue };
+            f.active |= 1 << i;
+            f.poses[i] = Pose {
+                life: p.life,
+                xyz: p.body.p.map(|x| (x * 100.).round() as i16),
+                aim: [p.input.yaw, p.input.pitch].map(|x| (x * UNIT).round() as i16),
+                flags: p.body.duck as u8 | ((p.body.ground as u8) << 1),
+                hp: p.hp,
+                slot: p.guns.slot,
+            };
+            f.own[i] = Local {
+                seq: p.input.seq,
+                body: p.body,
+                guns: p.guns,
+                respawn: if p.hp == 0 {
+                    p.wake.wrapping_sub(g.tick).min(128) as u8
+                } else {
+                    0
+                },
+            };
+        }
+        let live = g.players.each_ref().map(|p| p.as_ref().map(|p| &p.stats));
+        let scores = match &g.results {
+            Some(r) => r.each_ref().map(Option::as_ref),
+            None => live,
+        };
+        let mut ids: Vec<_> = (0..N).filter(|&i| scores[i].is_some()).collect();
+        ids.sort_unstable_by_key(|&i| {
+            let s = scores[i].unwrap();
+            (std::cmp::Reverse(s.kills), s.deaths, i)
+        });
+        f.roster.push(ids.len() as u8);
+        for i in ids {
+            let p = scores[i].unwrap();
+            let rank = 1 + scores.iter().flatten().filter(|s| s.beats(p)).count();
+            f.roster.extend([i as u8, rank as u8]);
+            for v in [p.kills, p.deaths, p.ping] {
+                f.roster.extend(v.to_le_bytes())
+            }
+            f.roster.push(p.name.len() as u8);
+            f.roster.extend(p.name.as_bytes())
+        }
+        f
+    }
+}
+#[derive(Default)]
+pub struct Encoder {
+    last: [Pose; N],
+    active: u16,
+    full: u32,
+    roster: Vec<u8>,
+}
+impl Encoder {
+    pub fn encode(&mut self, f: &Frame, id: usize) -> Vec<u8> {
+        let full = self.active == 0 || f.tick.wrapping_sub(self.full) >= 64;
+        if full {
+            self.full = f.tick
+        }
+        let scores = full || self.roster != f.roster;
+        let mut changed = 0u16;
+        for i in 0..N {
+            if f.active & (1 << i) != 0
+                && (full || self.active & (1 << i) == 0 || self.last[i] != f.poses[i])
+            {
+                changed |= 1 << i
+            }
+        }
+        self.active = f.active;
+        self.last = f.poses;
+        let me = f.own[id];
+        let mut b = Vec::with_capacity(
+            64 + changed.count_ones() as usize * 15 + if scores { f.roster.len() } else { 0 },
+        );
+        b.extend([
+            131,
+            (f.results as u8) | ((full as u8) << 1) | ((scores as u8) << 2),
+        ]);
+        b.extend(f.tick.to_le_bytes());
+        b.extend(f.time.to_le_bytes());
+        b.extend(f.rate.to_le_bytes());
+        b.extend(f.active.to_le_bytes());
+        b.extend(changed.to_le_bytes());
+        b.extend(me.seq.to_le_bytes());
+        for a in me.body.p.into_iter().chain(me.body.v) {
+            b.extend(a.to_le_bytes())
+        }
+        b.extend(me.guns.ammo);
+        b.extend(me.guns.reserve);
+        b.extend([me.guns.delay, me.guns.reload, me.respawn]);
+        b.extend(me.guns.recoil.to_le_bytes());
+        for (i, p) in f.poses.iter().enumerate() {
+            if changed & (1 << i) == 0 {
+                continue;
+            }
+            b.extend(p.life.to_le_bytes());
+            for a in p.xyz.into_iter().chain(p.aim) {
+                b.extend(a.to_le_bytes())
+            }
+            b.extend([p.flags, p.hp, p.slot])
+        }
+        if scores {
+            self.roster.clone_from(&f.roster);
+            b.extend(&f.roster)
+        }
+        b
+    }
+}

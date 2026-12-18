@@ -1,0 +1,26 @@
+{
+  "name": "dustline",
+  "version": "1.0.0",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "test": "node --test test/*.test.mjs",
+    "load": "node test/load.mjs",
+    "browser": "node test/browser.mjs"
+  },
+  "dependencies": {
+    "three": "^0.180.0",
+    "@fontsource/anton": "^5.2.5",
+    "@fontsource/barlow-condensed": "^5.2.5"
+  },
+  "devDependencies": {
+    "typescript": "~5.9.3",
+    "vite": "^7.3.0",
+    "@types/three": "^0.180.0",
+    "playwright-core": "^1.56.1",
+    "ws": "^8.18.3",
+    "prettier": "^3.6.2"
+  }
+}

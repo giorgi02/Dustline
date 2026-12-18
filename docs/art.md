@@ -1,0 +1,10 @@
+# Title artwork
+
+Built-in image generation prompt for client/public/dustline.png
+
+Use case: stylized-concept
+Asset type: full bleed landscape video game title screen background painting, 16:9 wide. Artwork only, do not draw typography or UI.
+Primary request: A stunning, iconic screenprinted military action poster, a single original anonymous tactical rifleman dominates the RIGHT HALF against an atmospheric desert town, dramatic late afternoon sunlight. Rich highly art-directed graphic novel illustration with crisp angular ink shadows, painterly glowing highlights, subtle analog printed grain, intentional broken edges and speckled dust. Prestigious competitive shooter key art, serious and bold.
+Subject: close waist-up, at x=73%, seen in three-quarter profile facing LEFT, head near upper right third, strong stoic silhouette. Charcoal fabric balaclava completely covers face under dark tactical helmet with radio headset, smoked wrap-around goggles reflecting a sliver of vivid amber sunlight, textured sand scarf blowing right, dark graphite plate carrier with pouches, short muted orange cloth armband, rolled sleeves, detailed black tactical gloves holding a detailed fictional matte black carbine diagonally across chest in low ready, barrel pointing down-left towards bottom center. Natural anatomy. 
+Backdrop: sunlit terraced ochre plaster North African town with arched gates, rooftop antennae and wires, square towers, few tall date palms and birds, bright hazy warm ivory golden sky, burnt orange dust billowing around his waist. Dark shadowed building silhouettes fill left edge. Tangerine rim light on soldier. Strong value contrast. Left 40 percent of frame much quieter and darker, charcoal-brown shadow and drifting dust as negative space for later lettering. One cohesive scene to all edges. Palette of near-black ink, warm sandstone, golden orange and cream. 
+Avoid: any lettering, flags, logos, writing, numbers, watermarks, borders, frames, overlays, graphic symbols, other people, photo, 3D render, sci-fi.

@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Dustline — LAN Deathmatch</title>
+    <link rel="icon" href="/mark.svg" />
+  </head>
+  <body>
+    <canvas id="arena"></canvas>
+    <section id="lobby">
+      <header>
+        <div class="status">
+          <i id="led"></i><span id="status">Connecting</span><b></b><i data-icon="users"></i
+          ><span id="count">0 / 16</span>
+        </div>
+        <button id="open-operator" disabled title="View C2" aria-label="View C2">
+          <i data-icon="user"></i>C2
+        </button>
+        <button id="mute" aria-label="Mute audio" title="Toggle audio">
+          <i data-icon="volume"></i>
+        </button>
+      </header>
+      <main>
+        <h1>DUSTLINE</h1>
+        <div id="meta">
+          <i data-icon="target"></i>Free-for-all <b></b><i data-icon="map"></i>Sirocco <b></b
+          ><i data-icon="clock"></i>05:00
+        </div>
+        <form id="join">
+          <label for="nick">Nickname</label>
+          <div class="field">
+            <i data-icon="user"></i
+            ><input
+              required
+              maxlength="16"
+              id="nick"
+              placeholder="Enter nickname"
+              autocomplete="nickname"
+              spellcheck="false"
+            /><button type="button" id="random" title="Random nickname" aria-label="Random nickname">
+              <i data-icon="dice"></i>
+            </button>
+          </div>
+          <button class="primary" id="play">Join game <i data-icon="go"></i></button>
+          <div id="error" role="alert"></div>
+        </form>
+        <div class="buttons">
+          <button data-open="settings"><i data-icon="settings"></i>Settings</button
+          ><button data-open="controls"><i data-icon="keyboard"></i>Controls</button>
+        </div>
+      </main>
+      <footer><span class="mark"></span> LAN MULTIPLAYER <b></b> V1.0</footer>
+    </section>
+    <div id="hud" hidden>
+      <div id="timer"></div>
+      <div id="stats"></div>
+      <div id="drag-look" hidden>Right-drag to aim</div>
+      <div id="feed"></div>
+      <div id="cross"></div>
+      <div id="hit"></div>
+      <div id="hurt"></div>
+      <div id="direction"></div>
+      <div id="health"></div>
+      <div id="ammo"></div>
+      <div id="hint"></div>
+      <div id="dead" hidden>
+        <h2>Eliminated</h2>
+        <div id="respawn"></div>
+      </div>
+      <pre id="debug"></pre>
+    </div>
+    <section class="shade" id="board" hidden>
+      <article>
+        <small>SIROCCO &nbsp; / &nbsp; FREE-FOR-ALL</small>
+        <h2 id="round"></h2>
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Player</th>
+              <th>Kills</th>
+              <th>Deaths</th>
+              <th>K/D</th>
+              <th>Ping</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+        <div id="next"></div>
+      </article>
+    </section>
+    <section class="shade" hidden id="pause">
+      <article class="narrow">
+        <h2>Game menu</h2>
+        <button class="primary" id="resume">Resume<i data-icon="go"></i></button
+        ><button data-open="settings">Settings</button><button data-open="controls">Controls</button
+        ><button id="leave">Leave game</button>
+      </article>
+    </section>
+    <dialog id="operator" aria-labelledby="c2-title">
+      <div class="head">
+        <h2 id="c2-title"><span>C2</span> Breacher</h2>
+        <button data-close aria-label="Close"><i data-icon="close"></i></button>
+      </div>
+      <canvas id="turntable" aria-label="Drag to rotate C2"></canvas>
+      <div class="kit"><button>AR-30</button><button>K-12</button><button>Talon</button></div>
+      <div class="motion">
+        <button>Stand</button><button>Walk</button><button>Run</button><button>Crouch</button>
+      </div>
+    </dialog>
+    <dialog id="settings">
+      <div class="head">
+        <h2>Settings</h2>
+        <button data-close aria-label="Close"><i data-icon="close"></i></button>
+      </div>
+      <div id="options"></div>
+      <button class="primary" data-close>Done</button>
+    </dialog>
+    <dialog id="controls">
+      <div class="head">
+        <h2>Controls</h2>
+        <button data-close aria-label="Close"><i data-icon="close"></i></button>
+      </div>
+      <div id="keys"></div>
+      <button class="primary" data-close>Back</button>
+    </dialog>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

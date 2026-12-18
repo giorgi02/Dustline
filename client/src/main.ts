@@ -1,0 +1,414 @@
+import './style.css'
+import {
+  Decoder,
+  join,
+  input,
+  scale,
+  type Input,
+  type Body,
+  type Gun,
+  type Snapshot,
+  type Vec,
+} from './protocol.ts'
+import { predict, R } from './physics.ts'
+import { View } from './render.ts'
+import { loadArmory } from './models.ts'
+import { loadCharacter } from './operator.ts'
+import { setupPreview } from './preview.ts'
+import { Sound } from './audio.ts'
+import { $, text, prefs, options, hud, feedback } from './ui.ts'
+
+const canvas = $('arena') as HTMLCanvasElement,
+  nick = $('nick') as HTMLInputElement,
+  sound = new Sound()
+const play = $('play') as HTMLButtonElement
+play.disabled = true
+Promise.all([loadArmory(), loadCharacter()])
+  .then(() => {
+    play.disabled = false
+    setupPreview()
+  })
+  .catch((error) => {
+    console.error(error)
+    text('error', 'Could not load game models · Refresh to retry')
+  })
+let view: View | undefined,
+  ws: WebSocket | undefined,
+  id = -1,
+  state: Snapshot | undefined
+let body: Body,
+  gun: Gun,
+  seq = 0,
+  life = -1,
+  flags = 0,
+  pulses = 0,
+  tab = false,
+  requested = 0,
+  yaw = 0,
+  pitch = 0
+let lastTick = 0,
+  received = 0,
+  at = 0,
+  prev = 0,
+  ackHeld = false,
+  connected = false
+let down = 0,
+  up = 0,
+  snaps = 0,
+  frames = 0,
+  errors = 0,
+  totalError = 0,
+  maxFrame = 0,
+  lastStats = 0
+const pending: Input[] = [],
+  history: Snapshot[] = [],
+  offset: Vec = [0, 0, 0],
+  cameraOffset: Vec = [0, 0, 0]
+const locked = () => document.pointerLockElement === canvas
+// Embedded browsers may reject pointer lock. Right-drag still lets the player look around.
+let dragLook = false
+const playing = () => connected && (locked() || dragLook)
+const clock = () => performance.now()
+const resize = () => view?.resize(prefs.fov, prefs.quality, prefs.resolution, prefs.effects)
+const volume = () => sound.volume(prefs.muted ? 0 : (prefs.master * prefs.sfx) / 10000)
+options(() => {
+  volume()
+  resize()
+})
+window.addEventListener('resize', resize)
+nick.value = localStorage.getItem('dustline.nick') || ''
+$('random').onclick = () => {
+  nick.value =
+    ['Viper', 'Ember', 'Kestrel', 'Echo', 'Flint', 'Ghost', 'Nomad', 'Lynx'][
+      Math.floor(Math.random() * 8)
+    ] + Math.floor(10 + Math.random() * 90)
+  nick.focus()
+}
+async function status() {
+  if (ws) return
+  try {
+    const res = await fetch('/ws/status', { cache: 'no-store', signal: AbortSignal.timeout(2500) })
+    const data = new Uint8Array(await res.arrayBuffer())
+    if (data[0] !== 128) throw Error()
+    text('status', 'Server online')
+    $('led').className = 'ok'
+    text('count', data[1] + ' / 16')
+  } catch {
+    text('status', 'Server offline')
+    $('led').className = ''
+    text('count', '— / 16')
+  }
+}
+void status()
+setInterval(status, 3500)
+const clear = () => {
+  flags = pulses = 0
+  tab = false
+}
+function pause() {
+  clear()
+  $('pause').hidden = !connected || playing()
+  $('drag-look').hidden = !dragLook || locked()
+}
+function capture() {
+  sound.start()
+  volume()
+  dragLook = true
+  pause()
+  try {
+    canvas.requestPointerLock?.()?.catch(pause)
+  } catch {
+    pause()
+  }
+}
+document.addEventListener('pointerlockchange', () => {
+  dragLook = false
+  pause()
+})
+document.addEventListener('pointerlockerror', pause)
+canvas.addEventListener('contextmenu', (e) => {
+  if (playing()) e.preventDefault()
+})
+window.addEventListener('blur', () => {
+  clear()
+  if (locked()) document.exitPointerLock()
+})
+$('resume').onclick = capture
+$('leave').onclick = () => ws?.close()
+const keys: Record<string, number> = {
+  KeyW: 1,
+  KeyS: 2,
+  KeyA: 4,
+  KeyD: 8,
+  Space: 16,
+  ControlLeft: 32,
+  ShiftLeft: 64,
+  KeyR: 256,
+}
+function key(e: KeyboardEvent) {
+  if (!playing()) return
+  const pressed = e.type === 'keydown'
+  if (e.code === 'Tab') {
+    e.preventDefault()
+    tab = pressed
+  }
+  if (e.code === 'Escape') {
+    dragLook = false
+    if (locked()) document.exitPointerLock()
+    else pause()
+    return
+  }
+  if (e.code in keys) {
+    e.preventDefault()
+    const bit = keys[e.code]
+    if (pressed) {
+      flags |= bit
+      if (!e.repeat) pulses |= bit
+    } else flags &= ~bit
+  }
+  if (pressed && /^Digit[123]$/.test(e.code)) requested = Number(e.code.slice(-1)) - 1
+}
+window.addEventListener('keydown', key)
+window.addEventListener('keyup', key)
+window.addEventListener('mousemove', (e) => {
+  if (!playing() || (!locked() && !(e.buttons & 2))) return
+  const k = prefs.sensitivity * 0.0021
+  yaw -= e.movementX * k
+  yaw = Math.atan2(Math.sin(yaw), Math.cos(yaw))
+  pitch = Math.max(-16200 / scale, Math.min(16200 / scale, pitch - e.movementY * k))
+})
+window.addEventListener('mousedown', (e) => {
+  if (playing() && e.button === 0 && (locked() || e.target === canvas)) {
+    flags |= 128
+    pulses |= 128
+  }
+})
+window.addEventListener('mouseup', (e) => {
+  if (!e.button) flags &= ~128
+})
+window.addEventListener(
+  'wheel',
+  (e) => {
+    if (playing()) {
+      e.preventDefault()
+      requested = (requested + (e.deltaY > 0 ? 1 : 2)) % 3
+    }
+  },
+  { passive: false },
+)
+function send(b: ArrayBuffer) {
+  if (ws?.readyState === WebSocket.OPEN) {
+    ws.send(b)
+    up += b.byteLength
+  }
+}
+function fixed() {
+  if (!connected || !state || state.results || !ws || ws.bufferedAmount > 1024 || pending.length >= 40)
+    return
+  if (!state.players[id]?.hp) {
+    pulses = 0
+    return
+  }
+  const cmd = { seq: ++seq >>> 0, flags: flags | pulses, yaw, pitch, weapon: requested }
+  pulses = pulses & 256 && gun.delay && requested === gun.slot ? 256 : 0
+  send(input(cmd))
+  pending.push(cmd)
+  const action = predict(body, gun, cmd)
+  if (action) {
+    sound.play(action, gun.slot)
+    if (action === 1) view!.lastFire = clock()
+  }
+}
+// The input clock runs even when no animation frame is presented.
+const dt = 1000 / R.hz
+setInterval(() => {
+  const now = clock()
+  lastTick = Math.max(lastTick, now - dt * 4)
+  while (now - lastTick >= dt) {
+    lastTick += dt
+    fixed()
+  }
+}, 4)
+function reconcile(s: Snapshot) {
+  const me = s.players[id]
+  if (!me) return
+  const reset = life !== me.life || s.results !== state?.results
+  const old = body?.p
+  if (reset) {
+    pending.length = history.length = 0
+    offset.fill(0)
+    life = me.life
+    yaw = me.yaw
+    pitch = me.pitch
+    requested = me.slot
+    ackHeld = false
+    pulses = 0
+    view!.lastFire = -1000
+    at = s.tick - 4
+  }
+  state = s
+  snaps++
+  received = clock()
+  history.push(s)
+  if (history.length > 12) history.shift()
+  while (pending.length && (s.ack - pending[0].seq) >>> 0 < 0x80000000)
+    ackHeld = !!(pending.shift()!.flags & 128)
+  body = { p: [...s.p], v: [...s.v], ground: me.ground, duck: me.duck }
+  gun = {
+    slot: me.slot,
+    ammo: [...s.ammo],
+    reserve: [...s.reserve],
+    delay: s.delay,
+    reload: s.reload,
+    recoil: s.recoil,
+    held: ackHeld,
+  }
+  if (me.hp && !s.results) {
+    for (const cmd of pending) predict(body, gun, cmd)
+    if (!reset) {
+      const d = Math.hypot(old[0] - body.p[0], old[1] - body.p[1], old[2] - body.p[2])
+      if (d > 0.002) {
+        errors++
+        totalError += d
+      }
+      if (d < 0.48)
+        for (let j = 0; j < 3; j++)
+          offset[j] = Math.min(0.22, Math.max(-0.22, offset[j] + old[j] - body.p[j]))
+      else offset.fill(0)
+    }
+  }
+  hud(s, id, gun, tab)
+}
+function start(name: string) {
+  const socket = (ws = new WebSocket(
+    (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws',
+  ))
+  socket.binaryType = 'arraybuffer'
+  const decoder = new Decoder()
+  let error = ''
+  socket.onopen = () => socket.send(join(name))
+  socket.onmessage = (event) => {
+    const buf = event.data as ArrayBuffer
+    down += buf.byteLength
+    const packet = decoder.read(buf)
+    if (packet.type === 130) {
+      new Uint8Array(buf)[0] = 3
+      send(buf)
+    }
+    if (packet.type === 129) {
+      id = packet.id
+      life = -1
+      seq = 0
+      clear()
+      state = undefined
+      connected = true
+      $('lobby').hidden = true
+      $('hud').hidden = false
+      pause()
+      localStorage.setItem('dustline.nick', name)
+      lastStats = prev = lastTick = clock()
+      requestAnimationFrame(frame)
+    }
+    if (packet.type === 255)
+      error = packet.reason === 2 ? 'Server full · 16 players' : 'Choose a different nickname'
+    if (packet.type === 131) reconcile(packet)
+    if (packet.type === 132 && state) {
+      const e = packet
+      if (e.actor !== id || e.kind >= 4)
+        sound.play(e.kind, e.weapon, e.actor === id ? undefined : e.start, e.actor)
+      if (e.kind === 1) {
+        view!.effect(e, e.actor === id)
+        if (e.actor === id && e.victim !== 255) sound.play(7)
+        if (e.victim === id && e.info & 2) sound.play(9)
+        if (e.victim === 255 && e.weapon !== 2) sound.play(8, 0, e.end)
+        feedback(e, state, id, yaw)
+      }
+    }
+  }
+  socket.onclose = (e) => {
+    ws = undefined
+    connected = false
+    dragLook = false
+    if (locked()) document.exitPointerLock()
+    $('lobby').hidden = false
+    for (const k of ['hud', 'pause', 'board']) $(k).hidden = true
+    $('feed').replaceChildren()
+    play.disabled = false
+    text('error', error || (!e.wasClean ? 'Connection lost · Try again' : ''))
+    void status()
+  }
+}
+$('join').onsubmit = (e) => {
+  e.preventDefault()
+  if (ws || play.disabled) return
+  const name = nick.value.trim()
+  if (!/^[\p{L}\p{N} _.-]{1,16}$/u.test(name)) {
+    text('error', 'Use letters, numbers, spaces, dots, _ or -')
+    return
+  }
+  try {
+    view ??= new View(canvas)
+    resize()
+  } catch (err) {
+    text('error', 'WebGL 2 unavailable · Check hardware acceleration')
+    console.error(err)
+    return
+  }
+  text('error', '')
+  play.disabled = true
+  capture()
+  start(name)
+}
+function frame(now: number) {
+  if (!connected) return
+  requestAnimationFrame(frame)
+  const s = state
+  if (!s || !view) return
+  const delta = Math.max(0, now - prev)
+  prev = now
+  const elapsed = Math.min(0.1, delta / 1000)
+  frames++
+  maxFrame = Math.max(maxFrame, delta)
+  const target = s.tick - 4 + Math.max(0, now - received) / dt
+  at = Math.min(
+    s.tick,
+    Math.max(target - 2, at + elapsed * 64 + Math.max(-0.12, Math.min(0.12, (target - at) * 0.08))),
+  )
+  // Render the fraction of a tick since the last fixed step without changing aim.
+  const fraction = Math.min(dt, Math.max(0, clock() - lastTick)) / 1000
+  for (let k = 0; k < 3; k++) {
+    offset[k] *= Math.exp(-elapsed * 25)
+    cameraOffset[k] = offset[k] + (s.players[id]!.hp ? fraction * body.v[k] : 0)
+  }
+  view.draw(now, elapsed, body, gun, yaw, pitch, life, s.players[id]!.hp, cameraOffset, history, at, id)
+  sound.listen(body.p, yaw)
+  if (now - lastStats >= 1000) {
+    const sec = (now - lastStats) / 1000
+    const ping = s.scores.find((p) => p.id === id)?.ping || 0
+    const lines = []
+    if (prefs.fps || prefs.network)
+      lines.push(
+        Math.round(frames / sec) +
+          ' FPS  ' +
+          ((sec * 1000) / frames).toFixed(1) +
+          ' ms  peak ' +
+          maxFrame.toFixed(1) +
+          ' ms',
+      )
+    if (prefs.network)
+      lines.push(
+        ping + ' ms RTT  ' + s.hz + ' Hz  ' + Math.round(snaps / sec) + ' snapshots/s',
+        s.scores.length +
+          '/16   ↓ ' +
+          (down / 1000 / sec).toFixed(1) +
+          ' ↑ ' +
+          (up / 1000 / sec).toFixed(1) +
+          ' kB/s',
+        errors + ' corrections  ' + ((totalError * 100) / Math.max(1, errors)).toFixed(1) + ' cm avg',
+      )
+    $('debug').hidden = !lines.length
+    text('debug', lines.join('\n'))
+    down = up = frames = snaps = errors = totalError = maxFrame = 0
+    lastStats = now
+  }
+}

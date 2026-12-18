@@ -1,0 +1,61 @@
+# Dustline binary protocol v1
+
+The HTTP server hosts the game at `/`. GET `/ws/status` returns two bytes, 128 followed by the live player count. Upgrade `/ws` to WebSocket. Each application message is exactly one binary WebSocket message. Use little-endian integers and IEEE-754 f32, packed without alignment bytes. Bit numbers start at the least significant bit. All offsets below are zero-based. Strings use UTF-8 without a terminator. A length in bytes precedes each name in a roster.
+
+Axes are X right, Y up, Z toward the viewer. Positions are in metres and velocity in metres per second. Yaw and pitch are signed radians encoded as round(angle × 32767 / π). Yaw zero faces negative Z. Look direction is (−sin(yaw) cos(pitch), sin(pitch), −cos(yaw) cos(pitch)). Weapon indices are 0 rifle, 1 pistol and 2 knife. All durations in game packets use 64 Hz ticks unless labeled otherwise.
+
+## Client messages
+
+| Type u8 | Bytes | Payload in order after type |
+| --- | ---: | --- |
+| 1 Join | 2–49 | Remaining bytes form nickname. First application message only. Trim space, then allow 1–16 Unicode alphanumeric characters, spaces, dots, hyphens or underscores. |
+| 2 Input | 12 | u32 sequence at 1, u16 buttons at 5, i16 yaw at 7, i16 pitch at 9, u8 desired weapon at 11 |
+| 3 Echo | 5 | u32 nonce copied from type 130 |
+
+Input bits 0 through 8 mean forward, back, left, right, jump, duck, walk, primary fire and reload. All other bits must be zero. Yaw −32768 is invalid. Absolute pitch cannot exceed 16200. Sequence starts at one and advances modulo 2³², with a permitted forward gap of 1–4096. No client clocks, player IDs, shot endpoints or gameplay results are accepted. The connection identifies the player. Each command is one fixed step.
+
+## Server messages
+
+| Type u8 | Bytes | Payload after type |
+| --- | ---: | --- |
+| 129 Welcome | 4 | u8 assigned slot 0–15, u8 simulation Hz, u8 nominal snapshot Hz |
+| 130 Ping | 5 | u32 nonce, echoed once for server-measured RTT |
+| 131 State | ≥55 | Detailed below |
+| 132 Effect | 18 | u8 kind, u8 actor, u8 weapon, u8 victim or 255 for none, u8 info, 3 × i16 origin cm, 3 × i16 endpoint cm |
+| 255 Refused | 2 | u8 reason, 1 invalid nickname or 2 full |
+
+Effects are 1 shot or knife strike, 2 reload, 3 switch, 4 step, 5 jump and 6 land. For a shot, info bit 0 denotes head contact and bit 1 elimination. The endpoint is the first surface, victim intersection or maximum range. Non-shot endpoints are unused. Death, ammo and scores remain recoverable from state even if a slow receiver misses an effect.
+
+## State layout
+
+| Offset | Type | Field |
+| ---: | --- | --- |
+| 0 | u8 | 131 |
+| 1 | u8 | Bit 0 results phase, bit 1 full update, bit 2 roster included |
+| 2 | u32 | Simulation tick |
+| 6 | u16 | Ticks remaining in this phase |
+| 8 | u16 | Measured simulation Hz × 100 |
+| 10 | u16 | Active slot mask |
+| 12 | u16 | Changed slot mask |
+| 14 | u32 | Last consumed or retired input sequence for recipient |
+| 18 | 3 × f32 | Recipient's feet X Y Z |
+| 30 | 3 × f32 | Recipient's velocity X Y Z |
+| 42 | 3 × u8 | Rounds loaded in each weapon |
+| 45 | 3 × u8 | Reserve per weapon |
+| 48 | u8 | Attack or switch cooldown |
+| 49 | u8 | Reload remaining |
+| 50 | u8 | Respawn remaining |
+| 51 | f32 | Recoil in radians |
+| 55 | variable | Changed poses, then optional roster |
+
+Read one 15-byte pose for each set changed bit in increasing slot order. Its fields are u16 life serial, 3 × i16 XYZ in centimetres, i16 yaw, i16 pitch, u8 flags (bit 0 duck, bit 1 grounded), u8 health, u8 equipped weapon. Remove slots absent from the active mask. Retain other unchanged poses. The recipient uses the exact floats in the header to replay unacknowledged commands.
+
+When flag bit 2 is set, replace the roster. Read u8 row count followed by that many rows in official rank order. Each contains u8 slot, u8 rank, u16 kills, u16 deaths, u16 ping in whole milliseconds, u8 name length and that many bytes of UTF-8. In results the rows are frozen at the round boundary and can differ from current membership.
+
+Each socket has an independent baseline. Deltas compare with the previous encoded state for that socket. Intermediate simulation frames may be skipped before encoding. The initial state and the next transmitted state after 64 ticks include every pose and the whole roster. This relies on reliable ordered delivery. A replacement transport that may lose or reorder frames needs explicit baseline acknowledgments or self-contained frames.
+
+## Limits and fixtures
+
+The server caps incoming frame and message size at 64 bytes. It closes invalid sessions and limits traffic to 90 messages/s with a burst of 96. Join timeout is seven seconds. Ping runs once a second and eight seconds without a valid reply removes the player. A write may block its own connection for up to 800 ms.
+
+Example input in hex is `02 04 03 02 01 81 01 01 00 ff ff 02`. Sequence is 0x01020304, flags 385, angles +1 and −1 quantization units, desired weapon 2. Rust and TypeScript tests share this byte sequence and an 18-byte shot fixture. The Node integration test also decodes actual Rust snapshots and submits TypeScript inputs.

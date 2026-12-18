@@ -1,0 +1,130 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import WebSocket from 'ws'
+import { once } from 'node:events'
+import { Decoder, join, input, scale } from '../src/protocol.ts'
+import { step, speed, predict, clear, R, boxes } from '../src/physics.ts'
+import map from '../../shared/sirocco.json' with { type: 'json' }
+import { run, sleep, url, base } from './harness.mjs'
+import { traffic } from './load.mjs'
+const cmd = (flags = 0) => ({ flags, seq: 1, weapon: 0, yaw: 0, pitch: 0 })
+const body = (...p) => ({ p, v: [0, 0, 0], duck: false, ground: true })
+test('little endian controls, effects and truncated packets', () => {
+  const bytes = input({ seq: 0x01020304, flags: 385, weapon: 2, yaw: 1 / scale, pitch: -1 / scale })
+  assert.deepEqual([...new Uint8Array(bytes)], [2, 4, 3, 2, 1, 129, 1, 1, 0, 255, 255, 2])
+  const d = new Decoder()
+  const e = d.read(
+    new Uint8Array([132, 1, 2, 1, 4, 3, 100, 0, 200, 0, 156, 255, 0, 0, 0, 0, 0, 0]).buffer,
+  )
+  assert.deepEqual(e.start, [1, 2, -1])
+  assert.equal(e.victim, 4)
+  assert.throws(() => d.read(Uint8Array.of(131, 0).buffer))
+})
+test('fixed step motion, crouch passage, stairs and diagonal cap', () => {
+  const a = body(8, 0, -17)
+  for (let n = 0; n < 60; n++) step(a, cmd(2), 0)
+  assert.equal(a.p[1], 2)
+  step(a, cmd(16), 0)
+  assert(a.v[1] > 0 && !a.ground)
+  const b = body(-21, 0, -19)
+  for (let n = 0; n < 15; n++) step(b, cmd(5), 0)
+  assert(Math.abs(speed(b) - 5.9) < 0.001)
+  const c = body(-22, 0, -5.5)
+  assert(!clear(c.p, R.height))
+  step(c, cmd(), 0)
+  assert(c.duck)
+  for (let n = 0; n < 60; n++) step(c, cmd(1), 0)
+  assert(!c.duck)
+})
+test('all spawns connect through walkable routes including both stairs', () => {
+  const visited = new Map()
+  const queue = [map.spawns[0]]
+  const r = R.radius
+  // Flood a 25 cm grid. Limit both climb and descent so routes work both ways.
+  while (queue.length) {
+    let [x, y, z] = queue.pop()
+    const key = x + ',' + z
+    if (visited.has(key) || Math.abs(x) >= 24 || Math.abs(z) >= 22) continue
+    let ground = 0
+    for (const b of boxes) {
+      if (b[2] === 0 && x + r > b[1] && z + r > b[3] && x - r < b[4] && z - r < b[6])
+        ground = Math.max(ground, b[5])
+    }
+    if (Math.abs(ground - y) > R.step || !clear([x, ground, z], R.height)) continue
+    visited.set(key, ground)
+    queue.push(
+      [x + 0.25, ground, z],
+      [x - 0.25, ground, z],
+      [x, ground, z + 0.25],
+      [x, ground, z - 0.25],
+    )
+  }
+  for (const [x, y, z] of map.spawns) assert.equal(visited.get(x + ',' + z), y, 'spawn ' + x + ',' + z)
+})
+test('prediction mirrors fire interval and magazine', () => {
+  const gun = {
+    slot: 0,
+    delay: 0,
+    reload: 0,
+    held: false,
+    ammo: [30, 12, 0],
+    reserve: [120, 60, 0],
+    recoil: 0,
+  }
+  const a = body(2, 0, -4)
+  for (let i = 0; i < 7; i++) assert.equal(predict(a, gun, cmd(128)), i % 6 === 0 ? 1 : 0)
+  assert.equal(gun.ammo[0], 28)
+})
+test(
+  'Rust server and TS client agree on movement, capacity, malformed inputs and disconnects',
+  { timeout: 12000 },
+  () =>
+    run(async () => {
+      async function reject(payload, afterJoin = false) {
+        const socket = new WebSocket(url)
+        await once(socket, 'open')
+        const closed = once(socket, 'close')
+        if (afterJoin) socket.send(join('Malformed'))
+        socket.send(payload)
+        await closed
+      }
+      await reject(join('<bad>'))
+      await reject(new Uint8Array([2, 1, 2]), true)
+      await reject(new Uint8Array(80), true)
+      const clients = await traffic(16)
+      try {
+        await sleep(140)
+        const first = clients[0],
+          s = first.state
+        assert.equal(s.players.filter(Boolean).length, 16)
+        assert(first.full > 0 && s.scores.every((row) => row.rank === 1))
+        const rejected = new WebSocket(url)
+        await once(rejected, 'open')
+        const reply = once(rejected, 'message')
+        rejected.send(join('Extra'))
+        const [bytes] = await reply
+        assert.deepEqual([...bytes], [255, 2])
+        const b = body(...s.p)
+        for (let n = 1; n <= 5; n++) {
+          const i = { ...cmd(9), seq: n }
+          step(b, i, 0)
+          first.ws.send(input(i))
+        }
+        for (let n = 0; n < 30 && first.state.ack !== 5; n++) await sleep(10)
+        assert.equal(first.state.ack, 5)
+        assert(Math.hypot(...b.p.map((v, j) => v - first.state.p[j])) < 0.001)
+        for (const c of clients.slice(1)) c.ws.close()
+        await sleep(220)
+        assert.equal(first.state.scores.length, 1)
+        first.ws.send(input({ ...cmd(), seq: 5 }))
+        await once(first.ws, 'close')
+        await sleep(70)
+        assert.deepEqual(
+          [...new Uint8Array(await (await fetch(base + '/ws/status')).arrayBuffer())],
+          [128, 0],
+        )
+      } finally {
+        for (const c of clients) c.ws.close()
+      }
+    }),
+)

@@ -1,0 +1,432 @@
+use crate::world::*;
+use std::{collections::VecDeque, sync::Arc};
+
+pub const N: usize = 16;
+pub const NONE: u8 = 255;
+pub const ROUND: u32 = 300 * 64;
+pub const BREAK: u32 = 8 * 64;
+pub const RESPAWN: u32 = 2 * 64;
+
+#[derive(Clone, Default)]
+pub struct Stats {
+    pub name: Arc<str>,
+    pub kills: u16,
+    pub deaths: u16,
+    pub ping: u16,
+}
+impl Stats {
+    pub fn beats(&self, other: &Stats) -> bool {
+        self.kills > other.kills || (self.kills == other.kills && self.deaths < other.deaths)
+    }
+}
+#[derive(Default, Clone, Copy)]
+pub struct Guns {
+    pub slot: u8,
+    pub ammo: [u8; 3],
+    pub reserve: [u8; 3],
+    pub delay: u8,
+    pub reload: u8,
+    pub recoil: f32,
+    held: bool,
+}
+impl Guns {
+    fn fresh() -> Self {
+        Self {
+            ammo: R.weapons.each_ref().map(|w| w.mag),
+            reserve: R.weapons.each_ref().map(|w| w.reserve),
+            ..Self::default()
+        }
+    }
+    fn update(&mut self, cmd: Input) -> u8 {
+        self.delay = self.delay.saturating_sub(1);
+        self.recoil = (self.recoil - 0.0019).max(0.);
+        let down = cmd.flags & FIRE != 0;
+        let attack = down && (!self.held || self.slot != 1);
+        self.held = down;
+        if cmd.weapon != self.slot && self.delay == 0 {
+            self.slot = cmd.weapon;
+            self.reload = 0;
+            self.delay = R.switch;
+            self.recoil = 0.;
+            return 3;
+        }
+        let i = self.slot as usize;
+        let w = &R.weapons[i];
+        if self.reload > 0 {
+            self.reload -= 1;
+            if self.reload == 0 {
+                let take = (w.mag - self.ammo[i]).min(self.reserve[i]);
+                self.ammo[i] += take;
+                self.reserve[i] -= take
+            }
+            return 0;
+        }
+        if self.delay > 0 {
+            return 0;
+        }
+        if i != 2
+            && (cmd.flags & RELOAD != 0 || self.ammo[i] == 0)
+            && self.ammo[i] < w.mag
+            && self.reserve[i] > 0
+        {
+            self.reload = w.reload;
+            return 2;
+        }
+        if attack && (i == 2 || self.ammo[i] > 0) {
+            if i != 2 {
+                self.ammo[i] -= 1
+            }
+            self.delay = w.interval;
+            return 1;
+        }
+        0
+    }
+}
+#[derive(Default)]
+pub struct Player {
+    pub stats: Stats,
+    pub body: Body,
+    pub guns: Guns,
+    pub hp: u8,
+    pub wake: u32,
+    pub input: Input,
+    pub life: u16,
+    pub queue: VecDeque<Input>,
+    pub last: u32,
+    idle: u8,
+    foot: f32,
+    history: VecDeque<Body>,
+}
+impl Player {
+    pub fn enqueue(&mut self, i: Input) -> bool {
+        let ahead = i.seq.wrapping_sub(self.last);
+        if !(1..=4096).contains(&ahead) {
+            return false;
+        }
+        self.last = i.seq;
+        if self.queue.len() >= 6 {
+            self.queue.pop_front();
+        }
+        self.queue.push_back(i);
+        true
+    }
+    fn pose(&self, ping: u16) -> Body {
+        // One way latency plus four ticks of interpolation, bounded to 156 ms.
+        let age = (4 + (ping as usize * 64 + 1000) / 2000).min(10);
+        self.history
+            .iter()
+            .rev()
+            .nth(age)
+            .copied()
+            .unwrap_or_else(|| self.history.front().copied().unwrap_or(self.body))
+    }
+}
+#[derive(Clone, Copy, Default)]
+pub struct Event {
+    pub kind: u8,
+    pub actor: u8,
+    pub weapon: u8,
+    pub victim: u8,
+    pub info: u8,
+    pub start: V,
+    pub end: V,
+}
+pub struct Game {
+    pub tick: u32,
+    pub remaining: u32,
+    pub players: [Option<Player>; N],
+    pub results: Option<[Option<Stats>; N]>,
+    pub events: Vec<Event>,
+    serial: u16,
+    seed: u32,
+}
+impl Default for Game {
+    fn default() -> Self {
+        assert_eq!(R.hz, 64);
+        Self {
+            tick: 0,
+            remaining: ROUND,
+            players: Default::default(),
+            results: None,
+            events: Vec::with_capacity(48),
+            serial: 0,
+            seed: 0x97acde43,
+        }
+    }
+}
+fn random(seed: &mut u32) -> f32 {
+    *seed ^= *seed << 13;
+    *seed ^= *seed >> 17;
+    *seed ^= *seed << 5;
+    (*seed as f32 / u32::MAX as f32) * 2. - 1.
+}
+fn target(o: V, d: V, b: Body) -> (f32, bool) {
+    let [x, y, z] = b.p;
+    let h = y + height(b.duck);
+    let head = ray(
+        o,
+        d,
+        [x - 0.188, h - 0.38, z - 0.188],
+        [x + 0.188, h, z + 0.188],
+    );
+    let body = ray(
+        o,
+        d,
+        [x - 0.31, y, z - 0.29],
+        [x + 0.31, h - 0.38, z + 0.29],
+    );
+    (head.min(body), head < body)
+}
+impl Game {
+    pub fn count(&self) -> usize {
+        self.players.iter().flatten().count()
+    }
+    pub fn join(&mut self, name: String) -> Option<usize> {
+        let id = self.players.iter().position(Option::is_none)?;
+        self.players[id] = Some(Player {
+            stats: Stats {
+                name: name.into(),
+                ..Default::default()
+            },
+            queue: VecDeque::with_capacity(6),
+            history: VecDeque::with_capacity(11),
+            ..Default::default()
+        });
+        if self.results.is_none() {
+            self.spawn(id)
+        }
+        Some(id)
+    }
+    pub fn leave(&mut self, id: usize) {
+        self.players[id] = None;
+        if self.count() == 0 {
+            self.remaining = ROUND;
+            self.results = None
+        }
+    }
+    fn spawn(&mut self, id: usize) {
+        let mut best = f32::NEG_INFINITY;
+        let mut pos = None;
+        for &spot in spawns() {
+            if !clear(spot, R.height) {
+                continue;
+            }
+            let mut score = random(&mut self.seed) * 1.4;
+            let mut nearest = 35f32;
+            let o = eye(spot, false);
+            for p in self.players.iter().flatten().filter(|p| p.hp != 0) {
+                let delta = sub(eye(p.body.p, p.body.duck), o);
+                let dist = length(delta);
+                if dist < 1.3 {
+                    score = f32::NEG_INFINITY;
+                    break;
+                }
+                nearest = nearest.min(dist);
+                if trace(o, delta) >= 1. {
+                    score -= (25. - dist).max(3.)
+                }
+            }
+            score += nearest.min(19.);
+            if score > best {
+                best = score;
+                pos = Some(spot)
+            }
+        }
+        let p = self.players[id].as_mut().unwrap();
+        let Some(pos) = pos else { return };
+        self.serial = self.serial.wrapping_add(1);
+        p.life = self.serial;
+        p.hp = 100;
+        p.wake = 0;
+        p.guns = Guns::fresh();
+        p.body = Body {
+            p: pos,
+            ground: true,
+            ..Default::default()
+        };
+        p.input = Input {
+            yaw: pos[0].atan2(pos[2]),
+            seq: p.last,
+            ..Default::default()
+        };
+        p.queue.clear();
+        p.history.clear();
+        p.history.push_back(p.body);
+        p.foot = 0.;
+    }
+    pub fn step(&mut self) {
+        self.tick = self.tick.wrapping_add(1);
+        self.events.clear();
+        if self.count() == 0 {
+            return;
+        }
+        self.remaining -= 1;
+        if self.remaining == 0 {
+            if self.results.is_some() {
+                self.results = None;
+                self.remaining = ROUND;
+                for p in self.players.iter_mut().flatten() {
+                    p.hp = 0;
+                    p.stats.kills = 0;
+                    p.stats.deaths = 0
+                }
+                for id in 0..N {
+                    if self.players[id].is_some() {
+                        self.spawn(id)
+                    }
+                }
+            } else {
+                self.results = Some(
+                    self.players
+                        .each_ref()
+                        .map(|p| p.as_ref().map(|p| p.stats.clone())),
+                );
+                self.remaining = BREAK
+            }
+            return;
+        }
+        if self.results.is_some() {
+            return;
+        }
+        let mut fire = 0u16;
+        for id in 0..N {
+            let Some(p) = self.players[id].as_mut() else {
+                continue;
+            };
+            if p.hp == 0 {
+                if self.tick == p.wake {
+                    self.spawn(id)
+                } else {
+                    p.queue.clear();
+                    p.input.seq = p.last
+                }
+                continue;
+            }
+            let cmd = if let Some(i) = p.queue.pop_front() {
+                p.idle = 0;
+                p.input = i;
+                i
+            } else {
+                p.idle = p.idle.saturating_add(1);
+                Input {
+                    flags: if p.idle <= 3 { p.input.flags & FIRE } else { 0 },
+                    weapon: p.guns.slot,
+                    ..p.input
+                }
+            };
+            let action = p.guns.update(cmd);
+            let old = p.body;
+            // Never suspend gravity while waiting for delayed commands.
+            if !p.body.ground || p.idle == 0 || p.idle > 3 {
+                p.body.step(cmd, p.guns.slot as usize)
+            }
+            if p.history.len() == 11 {
+                p.history.pop_front();
+            }
+            p.history.push_back(p.body);
+            let base = Event {
+                actor: id as u8,
+                weapon: p.guns.slot,
+                victim: NONE,
+                start: eye(p.body.p, p.body.duck),
+                ..Default::default()
+            };
+            if action == 1 {
+                fire |= 1 << id
+            } else if action > 1 {
+                self.events.push(Event {
+                    kind: action,
+                    ..base
+                })
+            }
+            let mut sound = 0;
+            if old.ground && !p.body.ground && p.body.v[1] > 0. {
+                sound = 5
+            }
+            if !old.ground && p.body.ground && old.v[1] < -3. {
+                sound = 6
+            }
+            if p.body.ground && p.body.speed() > 3.6 {
+                p.foot += p.body.speed() / 64.;
+                if p.foot >= 2.3 {
+                    sound = 4;
+                    p.foot = 0.
+                }
+            }
+            if sound != 0 {
+                self.events.push(Event {
+                    kind: sound,
+                    ..base
+                })
+            }
+        }
+        // Resolve all shots from this tick, allowing trades.
+        for id in 0..N {
+            if fire & (1 << id) != 0 {
+                self.shoot(id)
+            }
+        }
+    }
+    fn shoot(&mut self, id: usize) {
+        let p = self.players[id].as_mut().unwrap();
+        let slot = p.guns.slot;
+        let w = &R.weapons[slot as usize];
+        let o = eye(p.body.p, p.body.duck);
+        let spread = if slot == 2 {
+            0.
+        } else {
+            w.spread
+                + if p.body.ground {
+                    p.body.speed() * 0.0026
+                } else {
+                    0.04
+                }
+                + p.guns.recoil * 0.28
+        } * if p.body.duck { 0.58 } else { 1. };
+        let (s, c) = (p.input.yaw + random(&mut self.seed) * spread).sin_cos();
+        let (v, u) = (p.input.pitch + p.guns.recoil + random(&mut self.seed) * spread).sin_cos();
+        let d = [-s * u, v, -c * u];
+        p.guns.recoil = (p.guns.recoil + w.kick * if p.body.duck { 0.76 } else { 1. }).min(0.078);
+        let mut dist = trace(o, d).min(w.range);
+        let mut victim = NONE;
+        let mut head = false;
+        let ping = p.stats.ping;
+        for (j, other) in self.players.iter().enumerate() {
+            let Some(q) = other else { continue };
+            if j == id || q.hp == 0 {
+                continue;
+            }
+            let (t, h) = target(o, d, q.pose(ping));
+            if t < dist {
+                dist = t;
+                head = h;
+                victim = j as u8
+            }
+        }
+        let mut info = head as u8;
+        if victim != NONE {
+            let q = self.players[victim as usize].as_mut().unwrap();
+            let damage = if head && slot != 2 {
+                w.damage * R.headshot
+            } else {
+                w.damage
+            };
+            q.hp = q.hp.saturating_sub(damage.round() as u8);
+            if q.hp == 0 {
+                q.wake = self.tick.wrapping_add(RESPAWN);
+                q.stats.deaths += 1;
+                self.players[id].as_mut().unwrap().stats.kills += 1;
+                info |= 2;
+            }
+        }
+        self.events.push(Event {
+            kind: 1,
+            actor: id as u8,
+            weapon: slot,
+            victim,
+            info,
+            start: o,
+            end: std::array::from_fn(|i| o[i] + d[i] * dist),
+        })
+    }
+}

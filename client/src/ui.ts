@@ -1,0 +1,227 @@
+import type { Snapshot, Shot, Gun } from './protocol.ts'
+import { R } from './physics.ts'
+export const $ = (id: string) => document.getElementById(id)!
+const icons: Record<string, string> = {
+  user: '<circle cx="12" cy="7" r="4"/><path d="M4 21v-2a6 6 0 016-6h4a6 6 0 016 6v2"/>',
+  users:
+    '<circle cx="9" cy="7" r="3.5"/><path d="M2 21v-2a6 6 0 016-6h2a6 6 0 016 6v2M16 4a4 4 0 010 7M18 14q4 1 4 6"/>',
+  volume: '<path d="M3 9h4l5-5v16l-5-5H3zM16 8q3 4 0 8M19 4q6 8 0 16"/>',
+  silent: '<path d="M3 9h4l5-5v16l-5-5H3zM16 9l6 6m-6 0 6-6"/>',
+  target: '<circle cx="12" cy="12" r="8"/><path d="M1 12h5m12 0h5M12 1v5m0 12v5m0-11v2"/>',
+  map: '<path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1116 0z"/><circle cx="12" cy="10" r="2.6"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>',
+  dice: '<g transform="rotate(15 12 12)"><rect x="4" y="4" width="16" height="16" rx="3"/><path stroke-width="2.8" d="M8 8h.01M16 16h.01M12 12h.01M16 8h.01M8 16h.01"/></g>',
+  go: '<path stroke-linecap="square" stroke-linejoin="miter" d="m4 5 7 7-7 7M13 5l7 7-7 7"/>',
+  keyboard:
+    '<rect x="1" y="5" width="22" height="14" rx="2"/><path d="M5 9h.1m3.4 0h.1m3.4 0h.1m3.4 0h.1m3.4 0h.1M5 12h.1m3.4 0h.1m3.4 0h.1m3.4 0h.1m3.4 0h.1M8 15h8"/>',
+  settings:
+    '<path d="M10 2h4l.6 2.5 2 .9L19 4l2.5 3.5-1.8 1.9.3 2.6 2 1-.9 4-2.6-.1-1.7 1.8.3 2.2-4 1.1-1.2-2H10l-2.1 1.4-3.1-2.5 1-2.4-1-1.9-2.6-.5v-4l2.6-.6 1-2-1-2.2L8 3.1l1.6 1z"/><circle cx="12" cy="12" r="3.5"/>',
+  close: '<path d="m5 5 14 14m0-14L5 19"/>',
+}
+const icon = (name: string) => '<svg aria-hidden="true" viewBox="0 0 24 24">' + icons[name] + '</svg>'
+document
+  .querySelectorAll<HTMLElement>('[data-icon]')
+  .forEach((i) => (i.innerHTML = icon(i.dataset.icon!)))
+document
+  .querySelectorAll<HTMLElement>('[data-open]')
+  .forEach((i) => (i.onclick = () => ($(i.dataset.open!) as HTMLDialogElement).showModal()))
+document
+  .querySelectorAll<HTMLElement>('[data-close]')
+  .forEach((i) => (i.onclick = () => i.closest('dialog')!.close()))
+const grit = document.createElement('canvas')
+grit.width = grit.height = 380
+const ctx = grit.getContext('2d')!
+ctx.fillRect(0, 0, 380, 380)
+for (let i = 0; i < 4050; i++)
+  ctx.clearRect(
+    Math.random() * 380,
+    Math.random() * 380,
+    Math.random() ** 6 * 2.6 + 0.35,
+    Math.random() * 1.4 + 0.25,
+  )
+$('lobby').style.setProperty('--grit', 'url(' + grit.toDataURL() + ')')
+for (const [name, key] of Object.entries({
+  Move: 'W A S D',
+  'Aim / Fire': 'Mouse / LMB',
+  'Jump / Bunny hop': 'Space',
+  'Walk / Crouch': 'Shift / Ctrl',
+  Reload: 'R',
+  'Rifle / Pistol / Knife': '1 / 2 / 3',
+  'Cycle weapon': 'Wheel',
+  Scoreboard: 'Tab',
+  'Game menu': 'Esc',
+})) {
+  const row = document.createElement('div')
+  row.innerHTML = name + '<kbd>' + key + '</kbd>'
+  $('keys').append(row)
+}
+export const prefs = {
+  sensitivity: 1,
+  fov: 75,
+  master: 65,
+  sfx: 85,
+  quality: 'High',
+  resolution: 100,
+  effects: true,
+  cross: '#baff74',
+  size: 21,
+  fps: false,
+  network: false,
+  muted: false,
+}
+try {
+  Object.assign(prefs, JSON.parse(localStorage.getItem('dustline.settings') || '{}'))
+} catch {}
+type Key = keyof typeof prefs
+export function options(change: () => void) {
+  const update = () => {
+    localStorage.setItem('dustline.settings', JSON.stringify(prefs))
+    $('mute').innerHTML = icon(prefs.muted ? 'silent' : 'volume')
+    $('mute').setAttribute('aria-label', prefs.muted ? 'Enable audio' : 'Mute audio')
+    $('cross').style.setProperty('--c', prefs.cross)
+    $('cross').style.setProperty('--s', prefs.size + 'px')
+    change()
+  }
+  function opt(k: Key, title: string, min = 0, max = 100, step = 1) {
+    const v = prefs[k],
+      label = document.createElement('label')
+    label.textContent = title
+    const field = document.createElement(k === 'quality' ? 'select' : 'input')
+    const output = document.createElement('output')
+    if (field instanceof HTMLInputElement) {
+      field.type = typeof v === 'boolean' ? 'checkbox' : typeof v === 'number' ? 'range' : 'color'
+      field.min = String(min)
+      field.max = String(max)
+      field.step = String(step)
+      field.checked = !!v
+    } else for (const s of ['High', 'Low', 'Off']) field.add(new Option(s, s))
+    field.value = String(v)
+    field.oninput = () => {
+      const value =
+        typeof v === 'number'
+          ? +field.value
+          : typeof v === 'boolean'
+            ? (field as HTMLInputElement).checked
+            : field.value
+      Object.assign(prefs, { [k]: value })
+      output.value = String(value)
+      update()
+    }
+    label.append(field)
+    if (typeof v === 'number') {
+      output.value = String(v)
+      label.append(output)
+    }
+    $('options').append(label)
+  }
+  opt('sensitivity', 'Mouse sensitivity', 0.1, 4, 0.05)
+  opt('fov', 'Vertical field of view', 55, 100)
+  opt('master', 'Master volume')
+  opt('sfx', 'Sound effects volume')
+  opt('quality', 'Graphics / shadows')
+  opt('resolution', 'Render resolution (%)', 50, 125, 5)
+  opt('effects', 'Visual effects')
+  opt('cross', 'Crosshair color')
+  opt('size', 'Crosshair size', 6, 42)
+  opt('fps', 'FPS counter')
+  opt('network', 'Network statistics')
+  $('mute').onclick = () => {
+    prefs.muted = !prefs.muted
+    update()
+  }
+  update()
+}
+export const text = (el: string, v: string) => {
+  if ($(el).textContent !== v) $(el).textContent = v
+}
+const time = (n: number) => String(n).padStart(2, '0')
+let renderedScores: Snapshot['scores'] | undefined
+function markup(id: string, html: string) {
+  const el = $(id)
+  if (el.dataset.value !== html) {
+    el.dataset.value = html
+    el.innerHTML = html
+  }
+}
+export function hud(s: Snapshot, id: number, g: Gun, tab: boolean) {
+  const me = s.players[id]!,
+    score = s.scores.find((p) => p.id === id)
+  const sec = Math.ceil(s.remaining / 64)
+  text('timer', time(Math.floor(sec / 60)) + ':' + time(sec % 60))
+  text('stats', 'K ' + (score?.kills || 0) + '   /   D ' + (score?.deaths || 0))
+  const j = g.slot
+  markup('ammo','<small>' + R.weapons[j].name + '</small> ' +
+    (j === 2 ? '' : g.ammo[j] + ' <small>/ ' + g.reserve[j] + '</small>'))
+  markup('health','<small>✚</small> ' + me.hp)
+  text(
+    'hint',
+    g.reload ? 'Reloading' : j !== 2 && !g.ammo[j] && !g.reserve[j] ? 'Empty · Switch weapon' : '',
+  )
+  $('dead').hidden = !!me.hp || s.results
+  $('cross').hidden = !me.hp || s.results
+  if (!me.hp) text('respawn', 'Respawning in ' + (s.respawn / 64).toFixed(1) + 's')
+  $('board').hidden = !s.results && !tab
+  if ($('board').hidden) return
+  const winners = s.scores.filter((row) => row.rank === 1)
+  text(
+    'round',
+    s.results
+      ? winners.length === 1
+        ? winners[0].name + ' wins'
+        : 'Draw · ' + winners.length + ' tied'
+      : 'Scoreboard',
+  )
+  text('next', s.results ? 'Next match in ' + sec + 's' : '')
+  if (renderedScores === s.scores) return
+  renderedScores = s.scores
+  const tbody = document.querySelector('tbody')!
+  tbody.replaceChildren()
+  for (const p of s.scores) {
+    const tr = document.createElement('tr')
+    if (p.id === id && (!s.results || me.life !== 0)) tr.className = 'me'
+    for (const value of [
+      p.rank,
+      p.name,
+      p.kills,
+      p.deaths,
+      (p.kills / Math.max(1, p.deaths)).toFixed(2),
+      p.ping + ' ms',
+    ]) {
+      const td = document.createElement('td')
+      td.textContent = String(value)
+      tr.append(td)
+    }
+    tbody.append(tr)
+  }
+}
+function flash(id: string, ms: number) {
+  $(id).animate([{ opacity: 1 }, { opacity: 0 }], { duration: ms })
+}
+export function feedback(e: Shot, s: Snapshot, id: number, yaw: number) {
+  if (e.kind !== 1 || e.victim === 255) return
+  if (e.actor === id) {
+    $('hit').style.setProperty('--c', e.info & 2 ? '#ff4928' : 'white')
+    flash('hit', 220)
+  }
+  if (e.victim === id) {
+    const dir = Math.atan2(e.start[0] - s.p[0], s.p[2] - e.start[2]) + yaw
+    $('direction').style.transform = 'translate(-50%,-50%) rotate(' + dir + 'rad)'
+    flash('direction', 650)
+    flash('hurt', 380)
+  }
+  if (e.info & 2) {
+    const name = (n: number) => s.scores.find((p) => p.id === n)?.name || 'Player'
+    const row = document.createElement('div')
+    row.textContent =
+      name(e.actor) +
+      '  ›  ' +
+      R.weapons[e.weapon].name +
+      (e.info & 1 ? ' ✧' : '') +
+      '  ›  ' +
+      name(e.victim)
+    if (e.actor === id) row.style.color = 'var(--gold)'
+    $('feed').prepend(row)
+    if ($('feed').childElementCount > 5) $('feed').lastChild!.remove()
+    setTimeout(() => row.remove(), 4300)
+  }
+}

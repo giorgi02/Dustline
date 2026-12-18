@@ -1,0 +1,35 @@
+[
+  {
+    "code": "A1",
+    "slot": "AR30",
+    "task_id": "01a28687-e62a-7264-bd42-b4f19fa8f574",
+    "requested_geometry": "meshy-smart-topology-latest",
+    "requested_texture": "meshy-n1",
+    "reported_geometry": "meshy-t2.5",
+    "reported_texture": null,
+    "topology": "triangle",
+    "textured": true
+  },
+  {
+    "code": "P1",
+    "slot": "K12",
+    "task_id": "01a28687-f737-72ef-9323-0c9094490e46",
+    "requested_geometry": "meshy-smart-topology-latest",
+    "requested_texture": "meshy-n1",
+    "reported_geometry": "meshy-t2.5",
+    "reported_texture": null,
+    "topology": "triangle",
+    "textured": true
+  },
+  {
+    "code": "K1",
+    "slot": "Talon",
+    "task_id": "01a28688-094f-713f-81d8-6c698031e3b6",
+    "requested_geometry": "meshy-smart-topology-latest",
+    "requested_texture": "meshy-n1",
+    "reported_geometry": "meshy-t2.5",
+    "reported_texture": null,
+    "topology": "triangle",
+    "textured": true
+  }
+]

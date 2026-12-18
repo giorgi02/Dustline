@@ -1,0 +1,89 @@
+# Dustline
+
+An original browser FPS for up to 16 players on a LAN. Every player starts with a rifle, a pistol, a knife and 100 HP. Sirocco is a single desert town with two raised terraces, market alleys, crouch passages and a central courtyard. A five-minute free-for-all is followed by eight seconds of results. Eliminated players return after two seconds. Kills decide the match, then fewer deaths. Identical scores share rank.
+
+![Sirocco in the Windows browser test](docs/sirocco.png)
+
+## Play on Windows
+
+1. Open **[release/start-server.bat](release/start-server.bat)** or run **[release/dustline.exe](release/dustline.exe)**. The standalone executable includes the browser game and assets.
+2. Open **http://localhost:8080** on the host. On the other computers use the LAN URL printed for the host's shared network adapter.
+3. Enter a nickname or roll the dice, then click **Join game**. The first player starts the clock. Bring another player for a firefight. The server has no gameplay bots.
+
+To move the game to another Windows x64 host, copy the release folder. No internet, Node.js, Rust, account or browser plug-in is needed during play. Use Ctrl+C in the console to stop hosting. [Hosting and Windows Firewall instructions](docs/hosting.md) cover private networks, custom ports, snapshot rates and troubleshooting.
+
+| Action | Default |
+| --- | --- |
+| Move, strafe, aim, fire | W A S D, mouse, left mouse button |
+| Jump or maintain hops | Space |
+| Crouch, walk | Left Ctrl, left Shift |
+| Reload | R |
+| AR-30, K-12, Talon | 1, 2, 3 or wheel |
+| Standings, game menu | Hold Tab, Esc |
+
+Fire short rifle bursts or crouch for accuracy. The pistol fires once per click. The knife moves fastest. The Esc menu releases the pointer and clears held inputs while play continues. Settings include sensitivity, vertical field of view, audio, shadow quality, render scale, effects, crosshair color and size, FPS and network telemetry. Preferences are local to the browser origin.
+
+Choose **C2** in the lobby to [inspect the Breacher](docs/breacher.png). Drag to rotate, then try each weapon and movement. In a match you see C2 on the other players. The local camera stays in first person.
+
+If the browser cannot lock the mouse pointer, hold the right mouse button and drag to aim. Click the left button to fire as usual. Use `npm run browser --prefix client -- --full --narrow` to test weapon switching and the menu in a narrow second browser with pointer lock disabled.
+
+## Build from source
+
+Use Node.js 24.12+ or 26, npm, stable Rust with edition 2024 support and a native linker. The first build needs registry access. From the project root run **build.bat** on Windows or the following command on any supported build host.
+
+```sh
+node scripts/build.mjs
+```
+
+The script installs missing client dependencies, runs TypeScript and Vite, compiles the locked Rust release and copies the executable and notices to `release/`. Use `node scripts/build.mjs --ci` to force npm ci. Stop any existing release executable before replacing it. On Linux or macOS run `./release/dustline` after a native build. These platforms have not been tested here.
+
+On Windows the standard build expects Visual Studio C++ Build Tools and a Windows SDK. A second supported build path is the Rust GNU host toolchain and a portable LLVM-MinGW bin folder containing dlltool.exe. Install the GNU toolchain with `rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal` and set `DUST_LLVM_BIN` to that bin path. The script also detects the local build tools staged in the ignored .test folder on this workstation. No global Rust default change is required.
+
+### Development
+
+Build once before serving the compiled game. For live client editing launch the built server on port 8080, then run `npm run dev --prefix client` in another terminal and open the Vite URL. The dev proxy forwards /ws and /ws/status. Rebuild and restart after editing Rust or shared JSON. Use the packaged server to serve a LAN match.
+
+### Player model
+
+The client loads the C2 character and its walking and running clips from `client/src/breacher.glb`. [The Blender scene](art/C2.blend) contains the rig and both motion tracks. To repack the three original GLBs under `art/meshy/characters`, use Blender 5.3 from the project root and rebuild the game.
+
+```sh
+blender --background --factory-startup --python-exit-code 1 --python scripts/meshy_character.py
+```
+
+### Weapon models
+
+Open [Dustline-Desert.blend](art/Dustline-Desert.blend) to inspect or edit [the AR-30](docs/sirocco.png), [K-12](docs/k12.png) and [Talon](docs/talon.png). The hands are hidden in the viewport so you can inspect the grips. The original procedural scene remains in [Dustline.blend](art/Dustline.blend).
+
+The game uses the bundled `client/src/armory.glb`. A regular build works without Blender or Meshy. To regenerate the GLB and the editable Blender scene from the selected A1, P1 and K1 meshes in `art/meshy`, run the following command from the project root using Blender 5.3, then rebuild. Keep a separate copy of any manual edits before regenerating.
+
+```sh
+blender --background --factory-startup --python-exit-code 1 --python scripts/meshy_weapons.py
+```
+
+The script fits each weapon to its grip, splits off both magazines and the pistol slide, then exports the animated parts with a shared origin per weapon. It arranges the weapons for display after export. The original procedural generator writes its separate asset to `art/legacy.glb`.
+
+## Tests and profiling
+
+Run these from the root after a build. The integration and profiling tools launch a temporary release server on loopback port 18361. They exit with a nonzero status if an assertion fails.
+
+```sh
+node scripts/build.mjs --test
+npm run load --prefix client
+npm run load --prefix client -- --impaired
+npm run browser --prefix client -- --full
+npm run browser --prefix client -- --full --round
+```
+
+The browser test uses installed Chrome with playwright-core. Set BROWSER to msedge for an installed Edge channel. The default browser test uses two isolated browser contexts. The full option adds 14 synthetic connections. The round option waits for final standings and restart. Screenshots are saved in .test. The synthetic input generator is only part of the development tools.
+
+The load utility accepts CLIENTS (1–16), SECONDS_TO_RUN (default 15, use 311 for a match cycle), DUST_TEST_PORT and DUST_BIN (absolute executable path). DUST_TEST_HOST selects this computer's local adapter IP and enables wildcard binding during that run. DUST_TEST_URL targets an already running isolated test server. Never direct these tests at a match in progress.
+
+## Project reference
+
+- [Architecture](docs/architecture.md) covers the fixed-step worker, movement, rewind, prediction and presentation.
+- [Binary protocol](docs/protocol.md) lists all messages and offsets.
+- [Benchmarks and limitations](docs/performance.md) distinguishes host measurements from physical LAN testing.
+- [Title artwork](docs/art.md) records the generation prompt. Meshy generated the weapon models from the [selected artwork](art/meshy/selection.png). Gloves, environment textures and synthesized effects are generated locally. The five boot sounds in `client/src/footsteps.wav` mix filtered concrete, grass and snow recordings from [Kenney Impact Sounds](https://kenney.nl/assets/impact-sounds) (CC0). All audio is bundled for offline play. Three.js, Anton and Barlow Condensed notices ship with the build.
+
+Server modules are in `server/src`, client and test tools in `client/src` and `client/test`. Tune movement, weapon damage and delays in `shared/rules.json`. Level geometry and spawn positions live in `shared/sirocco.json`. Rebuild both sides together.

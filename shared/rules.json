@@ -1,0 +1,55 @@
+{
+  "hz": 64,
+  "radius": 0.32,
+  "height": 1.82,
+  "duck": 1.2,
+  "step": 0.32,
+  "jump": 7,
+  "gravity": 22,
+  "friction": 5.5,
+  "stop": 2.2,
+  "accel": 12,
+  "air": 11,
+  "airCap": 1.1,
+  "maxSpeed": 9,
+  "switch": 18,
+  "headshot": 3.5,
+  "weapons": [
+    {
+      "name": "AR-30",
+      "speed": 5.9,
+      "damage": 29,
+      "interval": 6,
+      "mag": 30,
+      "reserve": 120,
+      "reload": 132,
+      "kick": 0.018,
+      "spread": 0.002,
+      "range": 90
+    },
+    {
+      "name": "K-12",
+      "speed": 6.45,
+      "damage": 38,
+      "interval": 12,
+      "mag": 12,
+      "reserve": 60,
+      "reload": 98,
+      "kick": 0.024,
+      "spread": 0.001,
+      "range": 80
+    },
+    {
+      "name": "Talon",
+      "speed": 7,
+      "damage": 55,
+      "interval": 26,
+      "mag": 0,
+      "reserve": 0,
+      "reload": 0,
+      "kick": 0,
+      "spread": 0,
+      "range": 2.15
+    }
+  ]
+}

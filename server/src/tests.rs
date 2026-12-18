@@ -1,0 +1,309 @@
+use crate::{game::*, protocol::*, world::*};
+fn setup() -> Game {
+    let mut g = Game::default();
+    g.join("Alfa".into());
+    g.join("Bravo".into());
+    g
+}
+fn cmd(seq: u32, flags: u16, weapon: u8) -> Input {
+    Input {
+        seq,
+        flags,
+        weapon,
+        ..Default::default()
+    }
+}
+fn place(g: &mut Game, id: usize, p: V) {
+    // A new life has a fresh rewind history.
+    let mut player = Player::default();
+    player.hp = 100;
+    let prev = g.players[id].take().unwrap();
+    player.body = Body {
+        p,
+        ground: true,
+        ..Default::default()
+    };
+    player.guns = prev.guns;
+    player.stats = prev.stats;
+    g.players[id] = Some(player)
+}
+fn drive(g: &mut Game, flags: u16, weapon: u8, n: u32) {
+    for _ in 0..n {
+        let p = g.players[0].as_mut().unwrap();
+        assert!(p.enqueue(cmd(p.last + 1, flags, weapon)));
+        g.step()
+    }
+}
+fn me(g: &Game) -> &Player {
+    g.players[0].as_ref().unwrap()
+}
+fn them(g: &Game) -> &Player {
+    g.players[1].as_ref().unwrap()
+}
+#[test]
+fn input_format_and_rejection() {
+    let mut b = [2, 4, 3, 2, 1, 129, 1, 1, 0, 255, 255, 2];
+    let i = input(&b).unwrap();
+    assert_eq!(i.seq, 0x01020304);
+    assert_eq!(i.flags, 385);
+    assert_eq!(i.weapon, 2);
+    assert_eq!(i.pitch, -1. / UNIT);
+    for n in 0..12 {
+        assert!(input(&b[..n]).is_none())
+    }
+    b[11] = 3;
+    assert!(input(&b).is_none());
+    b[11] = 1;
+    b[10] = 100;
+    assert!(input(&b).is_none());
+    b[10] = 0;
+    b[6] = 8;
+    assert!(input(&b).is_none());
+    for raw in [
+        b"".as_slice(),
+        b"\x01  ",
+        b"\x01<>",
+        b"\x01\xff",
+        b"\x02F",
+        b"\x0112345678901234567",
+    ] {
+        assert!(nickname(raw).is_none())
+    }
+    assert_eq!(nickname(b"\x01 Vega ").unwrap(), "Vega");
+}
+#[test]
+fn state_delta_recovery_and_event() {
+    let mut g = setup();
+    let mut enc = Encoder::default();
+    let f = Frame::new(&g, 6400);
+    let b = enc.encode(&f, 0);
+    assert_eq!(&b[..2], &[131, 6]);
+    assert_eq!(&b[6..14], &[0, 75, 0, 25, 3, 0, 3, 0]);
+    assert_eq!(b[85], 2);
+    assert_eq!(enc.encode(&f, 0).len(), 55);
+    drive(&mut g, 1, 0, 64);
+    assert_eq!(enc.encode(&Frame::new(&g, 6400), 0)[1], 6);
+    let e = Event {
+        kind: 1,
+        actor: 2,
+        weapon: 1,
+        victim: 4,
+        info: 3,
+        start: [1., 2., -1.],
+        end: [0.; 3],
+    };
+    assert_eq!(
+        event(&e),
+        [
+            132, 1, 2, 1, 4, 3, 100, 0, 200, 0, 156, 255, 0, 0, 0, 0, 0, 0
+        ]
+    );
+}
+#[test]
+fn seats_and_spawns() {
+    assert!(spawns().iter().all(|&s| clear(s, R.height)));
+    let mut g = setup();
+    for i in 2..N {
+        assert_eq!(g.join("Test".into()), Some(i))
+    }
+    for (i, p) in g.players.iter().flatten().enumerate() {
+        assert_eq!(p.hp, 100);
+        assert!(clear(p.body.p, R.height));
+        for q in g.players.iter().flatten().skip(i + 1) {
+            assert!(length(sub(q.body.p, p.body.p)) >= 1.3)
+        }
+    }
+    assert!(g.join("Full".into()).is_none());
+    g.leave(2);
+    assert_eq!(g.count(), 15);
+    assert_eq!(g.join("Again".into()), Some(2));
+}
+#[test]
+fn bounds_movement_stairs_and_air() {
+    let mut b = Body {
+        p: [8., 0., -17.],
+        ground: true,
+        ..Default::default()
+    };
+    for _ in 0..60 {
+        b.step(cmd(1, 2, 0), 0)
+    }
+    assert_eq!(b.p[1], 2.);
+    assert!(b.ground);
+    b.step(cmd(2, 18, 0), 0);
+    assert!(!b.ground && b.v[1] > 0.);
+    let forward = b.v[2];
+    b.step(cmd(3, 8, 0), 0);
+    assert!(b.v[0] > 0. && b.v[2] >= forward);
+    b.p = [-21., 0., -19.];
+    b.v = [0.; 3];
+    b.ground = true;
+    for _ in 0..15 {
+        b.step(cmd(4, 5, 0), 0)
+    }
+    assert!((b.speed() - R.weapons[0].speed).abs() < 0.001);
+    for _ in 0..600 {
+        b.step(cmd(5, 5, 0), 0)
+    }
+    assert!(b.p[0] >= -24. + R.radius && b.p[2] >= -22. + R.radius && b.p[1] == 0.);
+    b.step(cmd(6, 32, 0), 0);
+    assert!(b.duck);
+    b.step(cmd(7, 0, 0), 0);
+    assert!(!b.duck)
+}
+#[test]
+fn headroom_and_exit() {
+    let mut b = Body {
+        p: [-22., 0., -5.5],
+        ground: true,
+        ..Default::default()
+    };
+    b.step(cmd(1, 0, 0), 0);
+    assert!(b.duck);
+    for _ in 0..60 {
+        b.step(cmd(2, 1, 0), 0)
+    }
+    assert!(!b.duck && b.p[2] < -6.4);
+}
+#[test]
+fn queue_bounded_and_authority() {
+    let mut g = setup();
+    let p = g.players[0].as_mut().unwrap();
+    for n in 1..80 {
+        assert!(p.enqueue(cmd(n, 129, 0)))
+    }
+    assert!(!p.enqueue(cmd(79, 0, 0)));
+    assert!(!p.enqueue(cmd(8000, 0, 0)));
+    assert_eq!(p.queue.len(), 6);
+    let pos = p.body.p;
+    g.step();
+    assert!(length(sub(pos, me(&g).body.p)) < 0.1);
+    assert_eq!(me(&g).guns.ammo[0], 29);
+}
+#[test]
+fn rifle_reload_and_semiauto() {
+    let mut g = setup();
+    drive(&mut g, FIRE, 0, 6);
+    assert_eq!(me(&g).guns.ammo[0], 29);
+    drive(&mut g, FIRE, 0, 1);
+    assert_eq!(me(&g).guns.ammo[0], 28);
+    drive(&mut g, 0, 0, 6);
+    drive(&mut g, RELOAD, 0, 1);
+    assert_eq!(me(&g).guns.reload, 132);
+    drive(&mut g, FIRE, 0, 131);
+    assert_eq!(me(&g).guns.ammo[0], 28);
+    drive(&mut g, 0, 0, 1);
+    assert_eq!(me(&g).guns.ammo[0], 30);
+    assert_eq!(me(&g).guns.reserve[0], 118);
+    drive(&mut g, 0, 1, 1);
+    assert_eq!(me(&g).guns.delay, R.switch);
+    drive(&mut g, 0, 1, 19);
+    drive(&mut g, FIRE, 1, 32);
+    assert_eq!(me(&g).guns.ammo[1], 11);
+    drive(&mut g, 0, 1, 1);
+    drive(&mut g, FIRE, 1, 1);
+    assert_eq!(me(&g).guns.ammo[1], 10);
+}
+#[test]
+fn headshot_respawn_and_reset() {
+    let mut g = setup();
+    place(&mut g, 0, [2., 0., 5.]);
+    place(&mut g, 1, [2., 0., 1.]);
+    drive(&mut g, FIRE, 0, 1);
+    assert_eq!(g.events[0].info, 3);
+    assert_eq!(them(&g).hp, 0);
+    assert_eq!(them(&g).stats.deaths, 1);
+    assert_eq!(me(&g).stats.kills, 1);
+    g.players[1].as_mut().unwrap().enqueue(cmd(1, 129, 0));
+    drive(&mut g, 0, 0, 127);
+    assert_eq!(them(&g).hp, 0);
+    assert_eq!(them(&g).body.p, [2., 0., 1.]);
+    drive(&mut g, 0, 0, 1);
+    assert_eq!(them(&g).hp, 100);
+    assert_eq!(them(&g).guns.ammo, [30, 12, 0]);
+}
+#[test]
+fn body_occlusion_and_melee_range() {
+    let mut g = setup();
+    place(&mut g, 0, [2., 0., 5.]);
+    place(&mut g, 1, [2., 0., 1.]);
+    g.players[0].as_mut().unwrap().enqueue(Input {
+        pitch: -0.14,
+        ..cmd(1, FIRE, 0)
+    });
+    g.step();
+    assert_eq!(them(&g).hp, 71);
+    place(&mut g, 0, [0., 0., 4.]);
+    place(&mut g, 1, [0., 0., -4.]);
+    drive(&mut g, 0, 0, 16);
+    drive(&mut g, FIRE, 0, 1);
+    assert_eq!(them(&g).hp, 100);
+    drive(&mut g, 0, 2, 32);
+    drive(&mut g, FIRE, 2, 1);
+    assert_eq!(them(&g).hp, 100);
+    place(&mut g, 0, [2., 0., 5.]);
+    place(&mut g, 1, [2., 0., 2.4]);
+    drive(&mut g, 0, 2, 27);
+    drive(&mut g, FIRE, 2, 1);
+    assert_eq!(them(&g).hp, 100);
+    place(&mut g, 1, [2., 0., 3.3]);
+    drive(&mut g, 0, 2, 27);
+    drive(&mut g, FIRE, 2, 1);
+    assert_eq!(them(&g).hp, 45);
+}
+#[test]
+fn rewind_uses_bounded_history() {
+    for (age, ping, hit) in [
+        (4, 0, true),
+        (6, 62, true),
+        (10, 999, true),
+        (11, 999, false),
+    ] {
+        let mut g = setup();
+        place(&mut g, 0, [2., 0., 5.]);
+        place(&mut g, 1, [2., 0., 1.]);
+        g.players[0].as_mut().unwrap().stats.ping = ping;
+        g.step();
+        g.players[1].as_mut().unwrap().body.p[0] = 3.;
+        for _ in 1..age {
+            g.step()
+        }
+        drive(&mut g, FIRE, 0, 1);
+        assert_eq!(them(&g).hp == 0, hit);
+    }
+}
+#[test]
+fn timer_results_ties_and_restart() {
+    let mut g = setup();
+    let a = Stats {
+        kills: 3,
+        deaths: 2,
+        ..Default::default()
+    };
+    let b = Stats {
+        kills: 3,
+        deaths: 4,
+        ..Default::default()
+    };
+    assert!(a.beats(&b) && !b.beats(&a) && !a.beats(&a));
+    g.players[0].as_mut().unwrap().stats = b;
+    g.players[1].as_mut().unwrap().stats = a;
+    for _ in 1..19200 {
+        g.step()
+    }
+    assert!(g.results.is_none());
+    assert_eq!(g.remaining, 1);
+    g.step();
+    let frame = Encoder::default().encode(&Frame::new(&g, 6400), 0);
+    assert_eq!(&frame[85..88], &[2, 1, 1]);
+    assert_eq!(g.remaining, 512);
+    g.leave(1);
+    assert!(g.results.as_ref().unwrap()[1].is_some());
+    for _ in 0..512 {
+        g.step()
+    }
+    assert_eq!(g.remaining, 19200);
+    assert!(g.results.is_none());
+    assert_eq!(me(&g).stats.kills, 0);
+    assert_eq!(me(&g).stats.deaths, 0);
+}

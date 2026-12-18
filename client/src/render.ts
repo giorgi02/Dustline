@@ -1,0 +1,226 @@
+import * as T from 'three'
+import { town } from './town.ts'
+import { lights } from './geometry.ts'
+import { hands, soldier } from './models.ts'
+import { R, speed } from './physics.ts'
+import type { Body, Gun, Shot, Snapshot, Vec } from './protocol.ts'
+
+export class View {
+  renderer: T.WebGLRenderer
+  scene = new T.Scene()
+  overlay = new T.Scene()
+  cam = new T.PerspectiveCamera(75, 1, 0.04, 130)
+  vm = new T.PerspectiveCamera(60, 1, 0.015, 4)
+  models = [0, 1, 2].map(hands)
+  people = Array.from({ length: 16 }, () => soldier())
+  frustum = new T.Frustum()
+  viewProjection = new T.Matrix4()
+  playerBounds = new T.Sphere(new T.Vector3(), 1.55)
+  flash = new T.Mesh(new T.OctahedronGeometry(0.073), new T.MeshBasicMaterial({ color: 0xffdb68 }))
+  effects = Array.from({ length: 48 }, () => ({
+    mesh: new T.Mesh(new T.IcosahedronGeometry(0.032), new T.MeshBasicMaterial()),
+    time: 0,
+  }))
+  cursor = 0
+  lastFire = -1
+  swap = -1
+  bob = 0
+  eye = 0
+  slot = 0
+  life = 0
+  sun: T.DirectionalLight
+  fx = true
+  constructor(canvas: HTMLCanvasElement) {
+    this.renderer = new T.WebGLRenderer({
+      canvas,
+      powerPreference: 'high-performance',
+      antialias: false,
+    })
+    this.renderer.autoClear = false
+    this.sun = town(this.scene)
+    this.renderer.shadowMap.autoUpdate = false
+    this.renderer.shadowMap.type = T.PCFShadowMap
+    lights(this.overlay, 2.5)
+    const rim = new T.DirectionalLight(0xc0deff, 1.25)
+    rim.position.set(2, 3, -4)
+    this.overlay.add(...this.models.map((m) => m.root), this.flash, rim)
+    this.scene.add(...this.effects.map((p) => p.mesh))
+  }
+  resize(fov: number, quality: string, res: number, fx: boolean) {
+    this.fx = fx
+    const r = this.renderer
+    r.shadowMap.enabled = quality !== 'Off'
+    const size = quality === 'High' ? 2048 : 1024
+    if (this.sun.shadow.mapSize.x !== size) {
+      this.sun.shadow.map?.dispose()
+      this.sun.shadow.map = null
+      this.sun.shadow.mapSize.set(size, size)
+    }
+    r.shadowMap.needsUpdate = true
+    r.setPixelRatio((Math.min(devicePixelRatio, 1.5) * res) / 100)
+    r.setSize(innerWidth, innerHeight, false)
+    this.cam.fov = fov
+    this.cam.aspect = innerWidth / innerHeight
+    this.cam.updateProjectionMatrix()
+    // Keep the sight and grip in frame on narrow windows without moving the world crosshair.
+    this.vm.zoom = Math.min(1, Math.max(0.45, this.cam.aspect / 0.79))
+    const margin = 1 - this.vm.zoom
+    this.vm.setViewOffset(
+      innerWidth,
+      innerHeight,
+      innerWidth * margin * 0.38,
+      -innerHeight * margin * 0.4,
+      innerWidth,
+      innerHeight,
+    )
+  }
+  effect(e: Shot, own: boolean) {
+    if (!this.fx || e.kind !== 1 || e.weapon === 2) return
+    for (let i = own ? 1 : 0; i <= 3; i++) {
+      const f = this.effects[this.cursor++ % this.effects.length]
+      f.time = performance.now() + (i === 0 ? 58 : 190)
+      f.mesh.position.fromArray(i === 0 ? e.start : e.end)
+      f.mesh.material.color.set(i === 0 ? 0xffc039 : e.victim === 255 ? 0xd2a476 : 0xb52915)
+      if (i) {
+        f.mesh.position.y += Math.random() * 0.12
+        f.mesh.position.x += Math.random() * 0.13 - 0.065
+      } else {
+        f.mesh.position.y -= 0.17
+      }
+    }
+  }
+  remote(history: Snapshot[], at: number, id: number, dt: number, now: number) {
+    if (!history.length) return
+    this.cam.updateMatrixWorld()
+    this.frustum.setFromProjectionMatrix(
+      this.viewProjection.multiplyMatrices(this.cam.projectionMatrix, this.cam.matrixWorldInverse),
+    )
+    let a = history[0],
+      b = a
+    for (const state of history) {
+      b = state
+      if (state.tick >= at) break
+      a = state
+    }
+    const t = a.tick === b.tick ? 1 : Math.max(0, Math.min(1, (at - a.tick) / (b.tick - a.tick)))
+    for (let i = 0; i < 16; i++) {
+      const model = this.people[i],
+        root = model.root,
+        next = b.players[i]
+      if (!next || i === id) {
+        root.removeFromParent()
+        model.died = 0
+        continue
+      }
+      const old = a.players[i]?.life === next.life ? a.players[i]! : next
+      const x = old.p[0] + (next.p[0] - old.p[0]) * t,
+        y = old.p[1] + (next.p[1] - old.p[1]) * t,
+        z = old.p[2] + (next.p[2] - old.p[2]) * t
+      if (next.hp) model.died = 0
+      else if (!model.died) model.died = now
+      this.playerBounds.center.set(x, y + 0.88, z)
+      if ((model.died && now - model.died > 450) || !this.frustum.intersectsSphere(this.playerBounds)) {
+        root.removeFromParent()
+        continue
+      }
+      const dy = next.yaw - old.yaw
+      const dist = Math.hypot(root.position.x - x, root.position.z - z)
+      const snap = !root.parent || model.life !== next.life
+      const speed = !snap && dt > 0 ? Math.min(dist / dt, 8) : 0
+      model.life = next.life
+      if (!root.parent) this.scene.add(root)
+      root.position.set(x, y, z)
+      root.rotation.set(
+        model.died ? -(now - model.died) / 300 : 0,
+        old.yaw + Math.atan2(Math.sin(dy), Math.cos(dy)) * t,
+        0,
+        'YXZ',
+      )
+      model.update(
+        dt,
+        speed,
+        next.slot,
+        old.pitch + (next.pitch - old.pitch) * t,
+        next.duck,
+        next.ground,
+        snap,
+      )
+    }
+  }
+  draw(
+    now: number,
+    dt: number,
+    b: Body,
+    gun: Gun,
+    yaw: number,
+    pitch: number,
+    life: number,
+    hp: number,
+    offset: Vec,
+    history: Snapshot[],
+    at: number,
+    id: number,
+  ) {
+    const r = this.renderer,
+      cam = this.cam,
+      j = gun.slot
+    const eye = (hp ? (b.duck ? R.duck : R.height) - 0.19 : 0.42) + b.p[1]
+    if (this.life !== life || (!b.ground && hp)) this.eye = eye
+    this.eye += (eye - this.eye) * Math.min(1, dt * (hp ? 26 : 8))
+    this.life = life
+    cam.position.set(b.p[0] + offset[0], this.eye + offset[1], b.p[2] + offset[2])
+    cam.rotation.set(pitch + gun.recoil, yaw, 0, 'YXZ')
+    this.remote(history, at, id, dt, now)
+    for (const f of this.effects) {
+      f.mesh.visible = f.time > now
+      if (f.mesh.visible) {
+        f.mesh.scale.setScalar((f.time - now) / 75)
+        f.mesh.position.y += dt * 0.42
+      }
+    }
+    r.clear()
+    r.render(this.scene, cam)
+    if (!hp) return
+    const { root: g, magazine, slide } = this.models[j]
+    for (const m of this.models) m.root.visible = m.root === g
+    if (this.slot !== j) {
+      this.slot = j
+      this.swap = now
+    }
+    const run = b.ground ? speed(b) : 0
+    this.bob += dt * run * 2
+    const kick = Math.max(0, 1 - (now - this.lastFire) / 115)
+    const reload = gun.reload ? Math.sin((Math.PI * gun.reload) / R.weapons[j].reload) : 0
+    if (slide)
+      slide.position.z = gun.ammo[j] === 0 && !gun.reload ? 0.039 : 0.045 * Math.sin(Math.PI * kick)
+    if (magazine) {
+      const pull = reload ** 4
+      magazine.position.set(-0.018 * pull, -0.23 * pull, (j === 0 ? -0.04 : 0.045) * pull)
+    }
+    const change = Math.max(0, 1 - (now - this.swap) / 255)
+    const stab = j === 2 ? Math.max(0, Math.sin(Math.min(1, (now - this.lastFire) / 285) * Math.PI)) : 0
+    g.position.set(
+      (j === 0 ? 0.212 : j === 1 ? 0.181 : 0.184) + Math.sin(this.bob) * run * 0.0013 - stab * 0.18,
+      (j === 0 ? -0.17 : j === 1 ? -0.127 : -0.158) +
+        Math.cos(this.bob * 2) * run * 0.0008 -
+        reload * 0.106 -
+        change * 0.26 +
+        stab * 0.085,
+      (j === 0 ? -0.428 : j === 2 ? -0.422 : -0.401) + kick * 0.045 - stab * 0.18,
+    )
+    g.rotation.set(
+      0.028 + kick * 0.086 + reload * 0.48 + (j === 2 ? 0.314 : 0),
+      (j === 2 ? 0.216 : 0.149) + stab * 0.49,
+      -reload * 0.8 + stab * 0.62 + (j === 2 ? -0.42 : -0.048),
+    )
+    this.flash.visible = this.fx && j !== 2 && now - this.lastFire < 51
+    if (this.flash.visible) {
+      g.updateMatrix()
+      this.flash.position.set(0, j === 0 ? 0 : 0.023, j === 0 ? -0.715 : -0.275).applyMatrix4(g.matrix)
+      this.flash.scale.set(0.72, 0.81, 1.52)
+      this.flash.rotation.z = now * 0.02
+    }
+    r.clearDepth()
+    r.render(this.overlay, this.vm)
+  }
+}

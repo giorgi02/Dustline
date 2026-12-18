@@ -1,0 +1,37 @@
+# Architecture
+
+## Ownership and timing
+
+The native process combines a small HTTP asset server, an asynchronous WebSocket service and a dedicated simulation thread. `server/build.rs` enumerates the Vite output at compile time and emits a static path table. Gameplay needs no file reads, CDN, credentials or configurable web root. Vite can proxy the two network routes during development.
+
+`server/src/game.rs` owns a fixed array of 16 player slots. `Game::step` advances one 15.625 ms tick. Connections never provide positions, player IDs, delta times or damage. The network adapter in `net.rs` holds a short shared lock while enqueuing commands, changing membership or recording a heartbeat. The worker constructs a frame and copies a bounded batch of effect records before unlocking. Tokio wakes socket tasks only after the lock is released. Neither an await nor a socket write holds the game lock.
+
+The worker schedules against a monotonic deadline. It catches up after short scheduling delays and resynchronizes after stalls over 250 ms to avoid a long catch-up spiral. A phase accumulator publishes frames at the requested 20–32 Hz, including rates that do not divide 64. The console logs membership, measured tick frequency and mean and maximum tick processing time every five seconds.
+
+The match clock starts with the first player and resets if everyone leaves. Combat lasts 19,200 ticks. At the boundary the game freezes a separate copy of the standings for 512 ticks. This lets players leave without rewriting the results. New connections during the break wait for the restart. It resets stats and creates new lives for every connected player. Rank is one plus the number of strictly better scores. Sort ties by slot for stable display. The displayed ratio is kills divided by max(1, deaths).
+
+## Commands and replication
+
+The server validates each WebSocket payload before use. One pending queue per player holds six commands, dropping the oldest under pressure. At most one command advances each player per tick. During short gaps the server can maintain the automatic trigger for three ticks and continues airborne physics. After that it applies neutral controls. Sequence gaps cannot increase displacement. Connection guards remove slots on exit. Upgraded sockets are limited to 32, including handshakes awaiting a nickname.
+
+`protocol.rs` produces one shared frame. A Tokio watch channel retains the latest frame only. Each writer compares it with its own last encoded state. Using a global previous-frame baseline would corrupt the state of any writer that missed a publication. A separate 128-entry broadcast ring carries transient effects, with lagging readers resubscribing at the live edge. A stalled writer times out. See [wire format](protocol.md) for the payloads and resource limits. The simulation has no dependency on WebSocket or Tokio. An alternative adapter would provide validated inputs, membership, RTT, frames and effects.
+
+`client/src/main.ts` reads button state on a fixed-step timer independent of requestAnimationFrame. It captures short taps, including a reload buffered across a shot cooldown. Local movement and gun state advance immediately. At most 40 unacknowledged inputs are retained. Output pauses above 1 KiB of buffered WebSocket data. On each state update the client restores exact local position and velocity, discards acknowledged commands and replays the rest. Small visual corrections decay, large discrepancies snap. Mouse angles remain under direct control. A new life clears prediction and applies the spawn orientation. A 12-frame history supports interpolation about four ticks behind the server, using shortest-path yaw interpolation.
+
+## C2 player rendering
+
+The lobby preview and multiplayer renderer both use `operator.ts`. Each player has an independent skeleton and animation mixer. The skinned geometry, base color map and motion clips are shared. The client advances the walking and running cycles from interpolated horizontal speed and blends their leg rotations. Crouching and jumping apply joint poses over the gait. The chest carries each weapon, with the arm and finger rotations calculated for its grip at load time. Aim comes from the replicated pitch. C2 uses the existing 1.82 m standing height and 1.20 m crouch height. The server collision and network format are unchanged.
+
+## Space, locomotion and weapons
+
+`shared/sirocco.json` stores collision boxes as [material tag, min X, min Y, min Z, max X, max Y, max Z] and spawn positions as [X,Y,Z]. `shared/rules.json` supplies the movement and weapon constants to both builds. Keep the tick rate at 64. The server checks this invariant because durations are authored in ticks. The same geometry drives Rust and TypeScript collision and the visible structures. Doors, shutters, trim, cables and the distant skyline are decorative. The map is small enough for a linear box scan. A 25 cm grid traversal test checks connectivity of all 24 spawn points via walkable slopes and steps.
+
+`world.rs` and `physics.ts` use normalized desired motion, ground friction, projected acceleration, capped air steering, gravity, independent lateral slide tests, step up and floor snap. Jump precedes friction to conserve momentum across hops. Standing requires clearance. The player hull is 64 cm across. There is no player-on-player pushing. On spawn, candidates require solid clearance and 1.3 m separation. Opponent distance and line-of-sight penalties favor safer positions.
+
+Each gun tracks loaded and reserve rounds, reload, attack delay, recoil and trigger state. The pistol requires a fresh trigger edge. The rifle fires while held. Weapon selection costs 18 ticks and cancels reload. Server spread includes speed, elevation state, crouch and accumulated recoil. For a shot the server traces the nearest world surface, then tests head and body boxes in prior opponent poses. The rewind uses four interpolation ticks plus half measured RTT, capped at ten ticks (156.25 ms). Life changes clear history. Knife strikes use the same obstruction and range tests. Shots accepted on the same tick can trade. Zero health disables commands for 128 ticks.
+
+## Rendering and sound
+
+The client decodes `footsteps.wav` once per audio context. It contains five 320 ms mono clips at 24 kHz, mixed from Kenney's CC0 concrete, grass and snow footsteps. Each player has a separate last-clip index to prevent consecutive repeats. The local step channel has a gain of 0.62. Other players' steps use the normal positional panner. The server controls cadence and quiet movement as before.
+
+`town.ts` generates tileable canvas textures, a sky shader and batched level meshes. A directional shadow map is refreshed on setup or quality changes. `models.ts` builds soldier geometry and loads the Blender meshes in `armory.glb` once before the player joins. Each weapon uses one shared merged mesh for remote players. The first-person models retain separate magazines, a pistol slide and gloved hands. `render.ts` animates player limbs, weapon swap, reload, kick and melee, and reuses 48 effect meshes. A separate perspective pass keeps the weapon clear of walls. Three.js frustum culling applies to mesh bounds. There is no per-room occlusion system. `audio.ts` builds short reusable Web Audio buffers from noise and oscillators and spatializes remote cues. The UI uses DOM text nodes for names. Only local preferences and nickname are saved.
