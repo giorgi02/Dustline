@@ -26,7 +26,6 @@ if (process.argv.includes('--test')) {
   const from = resolve(process.env.CARGO_TARGET_DIR || 'server/target', 'release', exe)
   copyFileSync(from, 'release/' + exe)
   if (win) copyFileSync('start-server.bat', 'release/start-server.bat')
-  copyFileSync('client/src/footsteps-license.txt', 'release/LICENSE-Kenney.txt')
   for (const [name, src] of Object.entries({
     Three: 'three',
     Anton: '@fontsource/anton',

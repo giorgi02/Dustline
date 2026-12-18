@@ -84,6 +84,6 @@ The load utility accepts CLIENTS (1–16), SECONDS_TO_RUN (default 15, use 311 f
 - [Architecture](docs/architecture.md) covers the fixed-step worker, movement, rewind, prediction and presentation.
 - [Binary protocol](docs/protocol.md) lists all messages and offsets.
 - [Benchmarks and limitations](docs/performance.md) distinguishes host measurements from physical LAN testing.
-- [Title artwork](docs/art.md) records the generation prompt. Meshy generated the weapon models from the [selected artwork](art/meshy/selection.png). Gloves, environment textures and synthesized effects are generated locally. The five boot sounds in `client/src/footsteps.wav` mix filtered concrete, grass and snow recordings from [Kenney Impact Sounds](https://kenney.nl/assets/impact-sounds) (CC0). All audio is bundled for offline play. Three.js, Anton and Barlow Condensed notices ship with the build.
+- [Title artwork](docs/art.md) records the generation prompt. Meshy generated the weapon models from the [selected artwork](art/meshy/selection.png). Gloves, environment textures and all audio are generated locally, so the game plays offline. `client/src/synth.ts` synthesizes the gunshots, knife swing and footsteps. Three.js, Anton and Barlow Condensed notices ship with the build.
 
 Server modules are in `server/src`, client and test tools in `client/src` and `client/test`. Tune movement, weapon damage and delays in `shared/rules.json`. Level geometry and spawn positions live in `shared/sirocco.json`. Rebuild both sides together.

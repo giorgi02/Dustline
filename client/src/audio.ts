@@ -1,16 +1,15 @@
 import type { Vec } from './protocol.ts'
-import footstepsUrl from './footsteps.wav'
-
-// Five 320 ms mono clips, mixed from Kenney Impact Sounds (CC0).
-const STEP_COUNT = 5
-const STEP_LENGTH = 0.32
+import { shot, swing, footstep } from './synth.ts'
 
 export class Sound {
   ctx?: AudioContext
   master?: GainNode
   private selfSteps?: GainNode
-  private footsteps?: AudioBuffer
-  private previousStep = new Int8Array(16).fill(-1)
+  private steps: AudioBuffer[] = []
+  // Takes of the attack sound for each weapon slot.
+  private shots: AudioBuffer[][] = []
+  // The last step take of each player, then the last attack take of each player.
+  private previous = new Int8Array(32).fill(-1)
   buffers: AudioBuffer[] = []
   start() {
     if (this.ctx) {
@@ -21,26 +20,30 @@ export class Sound {
     this.master = c.createGain()
     this.master.connect(c.destination)
     this.selfSteps = c.createGain()
-    this.selfSteps.gain.value = 0.62
+    this.selfSteps.gain.value = 0.4
     this.selfSteps.connect(this.master)
-    void fetch(footstepsUrl)
-      .then((response) => response.arrayBuffer())
-      .then((data) => c.decodeAudioData(data))
-      .then((buffer) => { this.footsteps = buffer })
-      .catch(() => console.warn('Using fallback footsteps'))
-    // Short synthesised transients with a filtered noise tail and pitch sweep.
-    for (const [seconds, freq, noise, cut, gain] of [
-      [0.48, 156, 0.86, 0.58, 1.2],
-      [0.32, 245, 0.89, 0.85, 0.95],
-      [0.22, 230, 1, 0.12, 0.78],
-      [0.12, 890, 0.74, 0.9, 0.3],
-      [0.17, 138, 0.94, 0.23, 0.52],
-      [0.24, 171, 0.9, 0.21, 0.43],
-      [0.28, 94, 0.84, 0.14, 0.67],
-      [0.09, 1410, 0.18, 0.91, 0.29],
-      [0.11, 1030, 0.89, 0.91, 0.32],
-      [0.64, 94, 0.57, 0.09, 0.6],
-      [0.22, 420, 0.93, 0.49, 0.35],
+    const takes = (count: number, render: () => Float32Array) =>
+      Array.from({ length: count }, () => {
+        const data = render()
+        const buffer = c.createBuffer(1, data.length, c.sampleRate)
+        buffer.getChannelData(0).set(data)
+        return buffer
+      })
+    this.shots = [
+      takes(4, () => shot(c.sampleRate, false)),
+      takes(4, () => shot(c.sampleRate, true)),
+      takes(3, () => swing(c.sampleRate)),
+    ]
+    this.steps = takes(8, () => footstep(c.sampleRate))
+    // The other cues, by number: short transients with a filtered noise tail and pitch sweep.
+    for (const [cue, seconds, freq, noise, cut, gain] of [
+      [3, 0.12, 890, 0.74, 0.9, 0.3],
+      [5, 0.24, 171, 0.9, 0.21, 0.43],
+      [6, 0.28, 94, 0.84, 0.14, 0.67],
+      [7, 0.09, 1410, 0.18, 0.91, 0.29],
+      [8, 0.11, 1030, 0.89, 0.91, 0.32],
+      [9, 0.64, 94, 0.57, 0.09, 0.6],
+      [10, 0.22, 420, 0.93, 0.49, 0.35],
     ]) {
       const buffer = c.createBuffer(1, Math.floor(seconds * c.sampleRate), c.sampleRate)
       const data = buffer.getChannelData(0)
@@ -52,7 +55,7 @@ export class Sound {
         phase += (2 * Math.PI * freq * (0.43 + 0.86 * Math.exp(-8 * t))) / c.sampleRate
         data[i] = Math.tanh(2 * (low * noise + (1 - noise) * Math.sin(phase))) * Math.exp(-6 * t) * gain
       }
-      this.buffers.push(buffer)
+      this.buffers[cue] = buffer
     }
   }
   volume(v: number) {
@@ -73,12 +76,18 @@ export class Sound {
     l.forwardX.value = -Math.sin(yaw)
     l.forwardZ.value = -Math.cos(yaw)
   }
+  // Picks any take except the one this key played last.
+  private take(takes: AudioBuffer[], key: number) {
+    const last = Math.min(this.previous[key], takes.length - 1)
+    const pick = Math.floor(Math.random() * (last < 0 ? takes.length : takes.length - 1))
+    return takes[(this.previous[key] = last >= 0 && pick >= last ? pick + 1 : pick)]
+  }
   play(kind: number, id = 0, p?: Vec, actor = 0) {
     const c = this.ctx
     if (!c || !this.master?.gain.value) return
     const samples =
-      kind === 1
-        ? [[id, 0]]
+      kind === 1 || kind === 4
+        ? [[0, 0]]
         : kind === 2
           ? [
               [3, 0],
@@ -93,9 +102,20 @@ export class Sound {
             : [[kind, 0]]
     for (const [i, time] of samples) {
       const src = c.createBufferSource()
-      const step = kind === 4 ? this.footsteps : undefined
-      src.buffer = step ?? this.buffers[i]
+      const step = kind === 4
+      src.buffer = step
+        ? this.take(this.steps, actor & 15)
+        : kind === 1
+          ? this.take(this.shots[id], 16 + (actor & 15))
+          : this.buffers[i]
       src.playbackRate.value = 0.95 + Math.random() * 0.1
+      let out: AudioNode = src
+      if (step) {
+        // Strides land with uneven weight.
+        const weight = c.createGain()
+        weight.gain.value = 0.7 + Math.random() * 0.3
+        src.connect((out = weight))
+      }
       if (p) {
         const pan = c.createPanner()
         pan.panningModel = 'equalpower'
@@ -103,17 +123,10 @@ export class Sound {
         pan.positionX.value = p[0]
         pan.positionY.value = p[1]
         pan.positionZ.value = p[2]
-        src.connect(pan)
+        out.connect(pan)
         pan.connect(this.master)
-      } else src.connect(kind === 4 ? this.selfSteps! : this.master)
-      if (step) {
-        // Exclude this player's last clip, even when other players step between strides.
-        const last = this.previousStep[actor]
-        const pick = Math.floor(Math.random() * (last < 0 ? STEP_COUNT : STEP_COUNT - 1))
-        const clip = last >= 0 && pick >= last ? pick + 1 : pick
-        this.previousStep[actor] = clip
-        src.start(c.currentTime, clip * STEP_LENGTH, STEP_LENGTH)
-      } else src.start(c.currentTime + time)
+      } else out.connect(step ? this.selfSteps! : this.master)
+      src.start(c.currentTime + time)
     }
   }
 }
