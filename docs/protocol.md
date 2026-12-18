@@ -31,7 +31,7 @@ Effects are 1 shot or knife strike, 2 reload, 3 switch, 4 step, 5 jump and 6 lan
 | Offset | Type | Field |
 | ---: | --- | --- |
 | 0 | u8 | 131 |
-| 1 | u8 | Bit 0 results phase, bit 1 full update, bit 2 roster included |
+| 1 | u8 | Bit 0 results phase, bit 1 full update, bit 2 roster included, bit 3 recipient's trigger held, bit 4 recipient's pistol press waiting for its cooldown |
 | 2 | u32 | Simulation tick |
 | 6 | u16 | Ticks remaining in this phase |
 | 8 | u16 | Measured simulation Hz × 100 |

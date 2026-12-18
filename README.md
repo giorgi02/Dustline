@@ -6,7 +6,7 @@ An original browser FPS for up to 16 players on a LAN. Every player starts with 
 
 ## Play on Windows
 
-1. Open **[release/start-server.bat](release/start-server.bat)** or run **[release/dustline.exe](release/dustline.exe)**. The standalone executable includes the browser game and assets.
+1. In a packaged copy open **start-server.bat** or run **dustline.exe** in the `release` folder. The standalone executable includes the browser game and assets. A fresh clone has no `release` folder yet. There, open **[start-server.bat](start-server.bat)** in the project root, which builds the release first if it is missing.
 2. Open **http://localhost:8080** on the host. On the other computers use the LAN URL printed for the host's shared network adapter.
 3. Enter a nickname or roll the dice, then click **Join game**. The first player starts the clock. Bring another player for a firefight. The server has no gameplay bots.
 
@@ -16,16 +16,16 @@ To move the game to another Windows x64 host, copy the release folder. No intern
 | --- | --- |
 | Move, strafe, aim, fire | W A S D, mouse, left mouse button |
 | Jump or maintain hops | Space |
-| Crouch, walk | Left Ctrl, left Shift |
+| Crouch, walk | C, left Shift |
 | Reload | R |
 | AR-30, K-12, Talon | 1, 2, 3 or wheel |
 | Standings, game menu | Hold Tab, Esc |
 
-Fire short rifle bursts or crouch for accuracy. The pistol fires once per click. The knife moves fastest. The Esc menu releases the pointer and clears held inputs while play continues. Settings include sensitivity, vertical field of view, audio, shadow quality, render scale, effects, crosshair color and size, FPS and network telemetry. Preferences are local to the browser origin.
+Fire short rifle bursts or crouch for accuracy. The pistol fires once per click, and a click during its cooldown fires as soon as the pistol is ready. The knife moves fastest. Walking is silent with every weapon. Crouch is not on Ctrl because browsers reserve Ctrl+W, which closes the tab. The browser asks for confirmation before it closes or reloads a match in progress. The Esc menu releases the pointer and clears held inputs while play continues. Settings include sensitivity, vertical field of view, audio, shadow quality, render scale, effects, crosshair color and size, FPS and network telemetry. Preferences are local to the browser origin.
 
 Choose **C2** in the lobby to [inspect the Breacher](docs/breacher.png). Drag to rotate, then try each weapon and movement. In a match you see C2 on the other players. The local camera stays in first person.
 
-If the browser cannot lock the mouse pointer, hold the right mouse button and drag to aim. Click the left button to fire as usual. Use `npm run browser --prefix client -- --full --narrow` to test weapon switching and the menu in a narrow second browser with pointer lock disabled.
+If the browser cannot lock the mouse pointer, hold the right mouse button and drag to aim. Click the left button to fire as usual. Each click also asks for the lock again, so a temporary refusal, such as Chrome's short pause after Esc, ends with the next click. Use `npm run browser --prefix client -- --full --narrow` to test weapon switching and the menu in a narrow second browser with pointer lock disabled.
 
 ## Build from source
 

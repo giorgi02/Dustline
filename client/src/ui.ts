@@ -44,7 +44,7 @@ for (const [name, key] of Object.entries({
   Move: 'W A S D',
   'Aim / Fire': 'Mouse / LMB',
   'Jump / Bunny hop': 'Space',
-  'Walk / Crouch': 'Shift / Ctrl',
+  'Walk / Crouch': 'Shift / C',
   Reload: 'R',
   'Rifle / Pistol / Knife': '1 / 2 / 3',
   'Cycle weapon': 'Wheel',

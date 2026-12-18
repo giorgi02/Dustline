@@ -67,6 +67,7 @@ test('prediction mirrors fire interval and magazine', () => {
     delay: 0,
     reload: 0,
     held: false,
+    want: false,
     ammo: [30, 12, 0],
     reserve: [120, 60, 0],
     recoil: 0,
@@ -74,6 +75,14 @@ test('prediction mirrors fire interval and magazine', () => {
   const a = body(2, 0, -4)
   for (let i = 0; i < 7; i++) assert.equal(predict(a, gun, cmd(128)), i % 6 === 0 ? 1 : 0)
   assert.equal(gun.ammo[0], 28)
+  // A pistol click during the cooldown fires once the slide is back, as on the server.
+  for (let i = 0; i < 30; i++) predict(a, gun, { ...cmd(), weapon: 1 })
+  assert.deepEqual([gun.slot, gun.delay], [1, 0])
+  const shots = []
+  for (let i = 0; i < 50; i++)
+    if (predict(a, gun, { ...cmd(i % 10 < 4 ? 128 : 0), weapon: 1 }) === 1) shots.push(i)
+  assert.deepEqual(shots, [0, 12, 24, 36, 48])
+  for (let i = 0; i < 40; i++) assert.equal(predict(a, gun, { ...cmd(128), weapon: 1 }), i === 10 ? 1 : 0)
 })
 test(
   'Rust server and TS client agree on movement, capacity, malformed inputs and disconnects',

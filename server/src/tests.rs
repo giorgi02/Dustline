@@ -252,10 +252,15 @@ fn body_occlusion_and_melee_range() {
     assert_eq!(them(&g).hp, 45);
 }
 #[test]
-fn rewind_uses_bounded_history() {
+fn rewind_uses_full_rtt_and_bounded_history() {
+    // The target sidesteps `age` ticks before the shot. Four interpolation ticks plus
+    // the whole round trip reach back to the old pose, and no further.
     for (age, ping, hit) in [
         (4, 0, true),
-        (6, 62, true),
+        (5, 0, false),
+        (8, 62, true),
+        (9, 62, false),
+        (10, 100, true),
         (10, 999, true),
         (11, 999, false),
     ] {
@@ -263,7 +268,9 @@ fn rewind_uses_bounded_history() {
         place(&mut g, 0, [2., 0., 5.]);
         place(&mut g, 1, [2., 0., 1.]);
         g.players[0].as_mut().unwrap().stats.ping = ping;
-        g.step();
+        for _ in 0..12 {
+            g.step()
+        }
         g.players[1].as_mut().unwrap().body.p[0] = 3.;
         for _ in 1..age {
             g.step()
@@ -271,6 +278,150 @@ fn rewind_uses_bounded_history() {
         drive(&mut g, FIRE, 0, 1);
         assert_eq!(them(&g).hp == 0, hit);
     }
+}
+#[test]
+fn rewind_counts_queue_wait() {
+    let mut g = setup();
+    place(&mut g, 0, [2., 0., 5.]);
+    place(&mut g, 1, [2., 0., 1.]);
+    drive(&mut g, 0, 0, 12);
+    g.players[1].as_mut().unwrap().body.p[0] = 3.;
+    drive(&mut g, 0, 0, 3);
+    // The shot runs five ticks after the sidestep, one of them spent in the queue.
+    let p = g.players[0].as_mut().unwrap();
+    assert!(p.enqueue(cmd(p.last + 1, 0, 0)));
+    assert!(p.enqueue(cmd(p.last + 1, FIRE, 0)));
+    g.step();
+    g.step();
+    assert_eq!(me(&g).guns.ammo[0], 29);
+    assert_eq!(them(&g).hp, 0);
+}
+#[test]
+fn late_burst_catches_up_and_backlog_drains() {
+    let mut on_time = setup();
+    let mut late = setup();
+    drive(&mut on_time, 1, 0, 14);
+    drive(&mut late, 1, 0, 8);
+    // Three commands arrive late and together. The grounded body waited for them.
+    for _ in 0..3 {
+        late.step()
+    }
+    let p = late.players[0].as_mut().unwrap();
+    for _ in 0..3 {
+        assert!(p.enqueue(cmd(p.last + 1, 1, 0)))
+    }
+    drive(&mut late, 1, 0, 3);
+    assert_eq!(me(&late).queue.len(), 0);
+    assert_eq!(me(&late).body.p, me(&on_time).body.p);
+    assert_eq!(me(&late).body.v, me(&on_time).body.v);
+    // After a long gap the server has already simulated most of the missing ticks.
+    for _ in 0..10 {
+        late.step()
+    }
+    let p = late.players[0].as_mut().unwrap();
+    for _ in 0..6 {
+        assert!(p.enqueue(cmd(p.last + 1, 1, 0)))
+    }
+    drive(&mut late, 1, 0, 3);
+    assert_eq!(me(&late).queue.len(), 2);
+    // The surplus is retired within the window and a tap inside it still counts.
+    for n in 0..20 {
+        drive(&mut late, if n == 11 { 1 | FIRE } else { 1 }, 0, 1)
+    }
+    assert_eq!(me(&late).queue.len(), 0);
+    assert_eq!(me(&late).input.seq, me(&late).last);
+    assert_eq!(me(&late).guns.ammo[0], 29);
+    drive(&mut late, 1, 0, 40);
+    assert_eq!(me(&late).queue.len(), 0);
+}
+#[test]
+fn jittery_backlog_is_retired() {
+    let mut g = setup();
+    drive(&mut g, 1, 0, 8);
+    // One surplus command, then uneven delivery that empties the queue every fifth tick.
+    let p = g.players[0].as_mut().unwrap();
+    assert!(p.enqueue(cmd(p.last + 1, 1, 0)));
+    let mut empty = 0;
+    for tick in 0..100 {
+        let p = g.players[0].as_mut().unwrap();
+        for _ in 0..[1, 1, 1, 0, 2][tick % 5] {
+            assert!(p.enqueue(cmd(p.last + 1, 1, 0)))
+        }
+        g.step();
+        if tick < 5 {
+            assert_eq!(me(&g).queue.len(), [1, 1, 1, 0, 1][tick])
+        }
+        if tick >= 75 && me(&g).queue.is_empty() {
+            empty += 1
+        }
+    }
+    assert_eq!(empty, 25);
+}
+#[test]
+fn pistol_click_waits_for_cooldown() {
+    let mut g = setup();
+    drive(&mut g, 0, 1, 20);
+    // Five short clicks ten ticks apart, quicker than the 12-tick interval.
+    for _ in 0..5 {
+        drive(&mut g, FIRE, 1, 4);
+        drive(&mut g, 0, 1, 6)
+    }
+    assert_eq!(me(&g).guns.ammo[1], 7);
+    // A held trigger never repeats and a click during a reload is not kept.
+    drive(&mut g, FIRE, 1, 40);
+    assert_eq!(me(&g).guns.ammo[1], 6);
+    drive(&mut g, RELOAD, 1, 1);
+    drive(&mut g, FIRE, 1, 4);
+    drive(&mut g, 0, 1, 120);
+    assert_eq!(me(&g).guns.ammo[1], 12);
+}
+#[test]
+fn walking_is_silent_with_every_weapon() {
+    for weapon in 0..3 {
+        let mut g = setup();
+        place(&mut g, 0, [-4., 0., 19.]);
+        let mut steps = |flags, n| {
+            let mut count = 0;
+            for _ in 0..n {
+                drive(&mut g, flags, weapon, 1);
+                count += g.events.iter().filter(|e| e.kind == 4).count()
+            }
+            count
+        };
+        assert_eq!(steps(1 | 64, 64), 0);
+        assert!(steps(1, 40) > 0);
+    }
+}
+#[test]
+fn eliminated_body_falls_and_recoil_stays_below_vertical() {
+    let mut g = setup();
+    place(&mut g, 0, [2., 0., 5.]);
+    place(&mut g, 1, [2., 1., 1.]);
+    let q = g.players[1].as_mut().unwrap();
+    q.body.ground = false;
+    q.hp = 1;
+    drive(&mut g, FIRE, 0, 1);
+    assert_eq!(them(&g).hp, 0);
+    assert!(them(&g).body.p[1] > 0.9);
+    drive(&mut g, 0, 0, 40);
+    assert_eq!(them(&g).hp, 0);
+    assert_eq!(them(&g).body.p, [2., 0., 1.]);
+    // Looking straight up, every round of a long burst still leaves forwards.
+    place(&mut g, 0, [0., 0., 11.]);
+    let mut shots = 0;
+    for _ in 0..60 {
+        let p = g.players[0].as_mut().unwrap();
+        p.enqueue(Input {
+            pitch: 16200. / UNIT,
+            ..cmd(p.last + 1, FIRE, 0)
+        });
+        g.step();
+        for e in g.events.iter().filter(|e| e.kind == 1) {
+            shots += 1;
+            assert!(e.end[1] > e.start[1] + 80. && e.end[2] < e.start[2]);
+        }
+    }
+    assert_eq!(shots, 10);
 }
 #[test]
 fn timer_results_ties_and_restart() {

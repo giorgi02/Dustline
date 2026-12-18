@@ -1,11 +1,15 @@
 use crate::world::*;
-use std::{collections::VecDeque, sync::Arc};
+use std::{collections::VecDeque, f32::consts::FRAC_PI_2, sync::Arc};
 
 pub const N: usize = 16;
 pub const NONE: u8 = 255;
 pub const ROUND: u32 = 300 * 64;
 pub const BREAK: u32 = 8 * 64;
 pub const RESPAWN: u32 = 2 * 64;
+/// Backlog score at which the server retires surplus commands, 16 ticks if it never empties.
+const TRIM: u8 = 16;
+/// Taps that survive when their command is retired: jump, fire and reload.
+const TAPS: u16 = 16 | FIRE | RELOAD;
 
 #[derive(Clone, Default)]
 pub struct Stats {
@@ -27,7 +31,8 @@ pub struct Guns {
     pub delay: u8,
     pub reload: u8,
     pub recoil: f32,
-    held: bool,
+    pub held: bool,
+    pub want: bool,
 }
 impl Guns {
     fn fresh() -> Self {
@@ -41,18 +46,21 @@ impl Guns {
         self.delay = self.delay.saturating_sub(1);
         self.recoil = (self.recoil - 0.0019).max(0.);
         let down = cmd.flags & FIRE != 0;
-        let attack = down && (!self.held || self.slot != 1);
+        // The pistol needs a fresh press. One made during its cooldown waits for the slide.
+        self.want = self.slot == 1 && (self.want || (down && !self.held));
         self.held = down;
         if cmd.weapon != self.slot && self.delay == 0 {
             self.slot = cmd.weapon;
             self.reload = 0;
             self.delay = R.switch;
             self.recoil = 0.;
+            self.want = false;
             return 3;
         }
         let i = self.slot as usize;
         let w = &R.weapons[i];
         if self.reload > 0 {
+            self.want = false;
             self.reload -= 1;
             if self.reload == 0 {
                 let take = (w.mag - self.ammo[i]).min(self.reserve[i]);
@@ -64,6 +72,8 @@ impl Guns {
         if self.delay > 0 {
             return 0;
         }
+        let attack = if i == 1 { self.want } else { down };
+        self.want = false;
         if i != 2
             && (cmd.flags & RELOAD != 0 || self.ammo[i] == 0)
             && self.ammo[i] < w.mag
@@ -91,11 +101,19 @@ pub struct Player {
     pub wake: u32,
     pub input: Input,
     pub life: u16,
-    pub queue: VecDeque<Input>,
+    /// Pending commands with the number of ticks each has waited.
+    pub queue: VecDeque<(Input, u8)>,
     pub last: u32,
     idle: u8,
     foot: f32,
     history: VecDeque<Body>,
+    /// Ticks the grounded body waited for a late command, repaid as extra steps.
+    credit: u8,
+    /// Score of recent ticks that ended with commands left over, and the fewest left.
+    steady: u8,
+    slack: u8,
+    /// Queue wait of the command behind the latest shot.
+    lag: u8,
 }
 impl Player {
     pub fn enqueue(&mut self, i: Input) -> bool {
@@ -107,12 +125,13 @@ impl Player {
         if self.queue.len() >= 6 {
             self.queue.pop_front();
         }
-        self.queue.push_back(i);
+        self.queue.push_back((i, 0));
         true
     }
-    fn pose(&self, ping: u16) -> Body {
-        // One way latency plus four ticks of interpolation, bounded to 156 ms.
-        let age = (4 + (ping as usize * 64 + 1000) / 2000).min(10);
+    fn pose(&self, ping: u16, wait: u8) -> Body {
+        // The shooter saw this pose four interpolation ticks and one round trip before
+        // the command ran, plus its time in the queue. Bounded to 156 ms.
+        let age = (4 + (ping as usize * 64 + 500) / 1000 + wait as usize).min(10);
         self.history
             .iter()
             .rev()
@@ -253,6 +272,8 @@ impl Game {
         p.history.clear();
         p.history.push_back(p.body);
         p.foot = 0.;
+        p.credit = 0;
+        p.steady = 0;
     }
     pub fn step(&mut self) {
         self.tick = self.tick.wrapping_add(1);
@@ -298,27 +319,101 @@ impl Game {
                     self.spawn(id)
                 } else {
                     p.queue.clear();
-                    p.input.seq = p.last
+                    p.steady = 0;
+                    p.input.seq = p.last;
+                    // A player eliminated in the air drops to the ground.
+                    if !p.body.ground {
+                        p.body.step(
+                            Input {
+                                flags: 0,
+                                ..p.input
+                            },
+                            p.guns.slot as usize,
+                        )
+                    }
                 }
                 continue;
             }
-            let cmd = if let Some(i) = p.queue.pop_front() {
-                p.idle = 0;
-                p.input = i;
-                i
-            } else {
-                p.idle = p.idle.saturating_add(1);
-                Input {
-                    flags: if p.idle <= 3 { p.input.flags & FIRE } else { 0 },
-                    weapon: p.guns.slot,
-                    ..p.input
+            // A backlog that never empties only adds latency. The server has already
+            // simulated the ticks of its oldest commands, so retire those.
+            let mut carry = 0;
+            if p.steady >= TRIM {
+                p.steady = 0;
+                let surplus = (p.slack as usize).max(1);
+                for _ in 0..surplus.min(p.queue.len().saturating_sub(1)) {
+                    carry |= p.queue.pop_front().unwrap().0.flags & TAPS
                 }
+            }
+            // Repay ticks the body spent waiting by running a second command.
+            let turns = if p.queue.len() > 1 && p.credit > 0 {
+                2
+            } else {
+                1
             };
-            let action = p.guns.update(cmd);
-            let old = p.body;
-            // Never suspend gravity while waiting for delayed commands.
-            if !p.body.ground || p.idle == 0 || p.idle > 3 {
-                p.body.step(cmd, p.guns.slot as usize)
+            let (mut action, mut sound) = (0, 0);
+            for turn in 0..turns {
+                let mut wait = 0;
+                let cmd = if let Some((mut i, age)) = p.queue.pop_front() {
+                    i.flags |= carry;
+                    carry = 0;
+                    wait = age;
+                    p.idle = 0;
+                    p.input = i;
+                    i
+                } else {
+                    p.idle = p.idle.saturating_add(1);
+                    Input {
+                        flags: if p.idle <= 3 { p.input.flags & FIRE } else { 0 },
+                        weapon: p.guns.slot,
+                        ..p.input
+                    }
+                };
+                let act = p.guns.update(cmd);
+                if act == 1 {
+                    p.lag = wait
+                }
+                action = action.max(act);
+                let old = p.body;
+                // Never suspend gravity while waiting for delayed commands.
+                if !p.body.ground || p.idle == 0 || p.idle > 3 {
+                    p.body.step(cmd, p.guns.slot as usize)
+                } else {
+                    p.credit = (p.credit + 1).min(3)
+                }
+                if turn > 0 {
+                    p.credit -= 1
+                }
+                if old.ground && !p.body.ground && p.body.v[1] > 0. {
+                    sound = 5
+                }
+                if !old.ground && p.body.ground && old.v[1] < -3. {
+                    sound = 6
+                }
+                // Walking stays silent with every weapon, the knife included.
+                if p.body.ground && p.body.speed() > R.weapons[p.guns.slot as usize].speed * 0.6 {
+                    p.foot += p.body.speed() / 64.;
+                    if p.foot >= 2.3 {
+                        sound = 4;
+                        p.foot = 0.
+                    }
+                }
+            }
+            // Count ticks that end with commands left over. An empty queue only counts
+            // against them, so jitter that drains it now and then does not hide a backlog.
+            let left = p.queue.len() as u8;
+            if left == 0 {
+                p.steady = p.steady.saturating_sub(2);
+                p.slack = 0
+            } else {
+                p.slack = if p.steady == 0 {
+                    left
+                } else {
+                    p.slack.min(left)
+                };
+                p.steady += 1
+            }
+            for q in p.queue.iter_mut() {
+                q.1 = q.1.saturating_add(1)
             }
             if p.history.len() == 11 {
                 p.history.pop_front();
@@ -338,20 +433,6 @@ impl Game {
                     kind: action,
                     ..base
                 })
-            }
-            let mut sound = 0;
-            if old.ground && !p.body.ground && p.body.v[1] > 0. {
-                sound = 5
-            }
-            if !old.ground && p.body.ground && old.v[1] < -3. {
-                sound = 6
-            }
-            if p.body.ground && p.body.speed() > 3.6 {
-                p.foot += p.body.speed() / 64.;
-                if p.foot >= 2.3 {
-                    sound = 4;
-                    p.foot = 0.
-                }
             }
             if sound != 0 {
                 self.events.push(Event {
@@ -384,19 +465,21 @@ impl Game {
                 + p.guns.recoil * 0.28
         } * if p.body.duck { 0.58 } else { 1. };
         let (s, c) = (p.input.yaw + random(&mut self.seed) * spread).sin_cos();
-        let (v, u) = (p.input.pitch + p.guns.recoil + random(&mut self.seed) * spread).sin_cos();
+        // Recoil at the pitch limit must not carry the shot over the vertical.
+        let aim = p.input.pitch + p.guns.recoil + random(&mut self.seed) * spread;
+        let (v, u) = aim.min(FRAC_PI_2 - 0.001).sin_cos();
         let d = [-s * u, v, -c * u];
         p.guns.recoil = (p.guns.recoil + w.kick * if p.body.duck { 0.76 } else { 1. }).min(0.078);
         let mut dist = trace(o, d).min(w.range);
         let mut victim = NONE;
         let mut head = false;
-        let ping = p.stats.ping;
+        let (ping, lag) = (p.stats.ping, p.lag);
         for (j, other) in self.players.iter().enumerate() {
             let Some(q) = other else { continue };
             if j == id || q.hp == 0 {
                 continue;
             }
-            let (t, h) = target(o, d, q.pose(ping));
+            let (t, h) = target(o, d, q.pose(ping, lag));
             if t < dist {
                 dist = t;
                 head = h;

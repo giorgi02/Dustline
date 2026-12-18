@@ -26,6 +26,7 @@ export class View {
   swap = -1
   bob = 0
   eye = 0
+  stance = 0
   slot = 0
   life = 0
   sun: T.DirectionalLight
@@ -38,6 +39,8 @@ export class View {
     })
     this.renderer.autoClear = false
     this.sun = town(this.scene)
+    // Shadows are switched on the sun. Toggling the renderer flag leaves compiled materials stale.
+    this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.autoUpdate = false
     this.renderer.shadowMap.type = T.PCFShadowMap
     lights(this.overlay, 2.5)
@@ -49,9 +52,9 @@ export class View {
   resize(fov: number, quality: string, res: number, fx: boolean) {
     this.fx = fx
     const r = this.renderer
-    r.shadowMap.enabled = quality !== 'Off'
+    this.sun.castShadow = quality !== 'Off'
     const size = quality === 'High' ? 2048 : 1024
-    if (this.sun.shadow.mapSize.x !== size) {
+    if (this.sun.shadow.mapSize.x !== size || !this.sun.castShadow) {
       this.sun.shadow.map?.dispose()
       this.sun.shadow.map = null
       this.sun.shadow.mapSize.set(size, size)
@@ -164,12 +167,20 @@ export class View {
     const r = this.renderer,
       cam = this.cam,
       j = gun.slot
-    const eye = (hp ? (b.duck ? R.duck : R.height) - 0.19 : 0.42) + b.p[1]
-    if (this.life !== life || (!b.ground && hp)) this.eye = eye
-    this.eye += (eye - this.eye) * Math.min(1, dt * (hp ? 26 : 8))
+    const stance = hp ? (b.duck ? R.duck : R.height) - 0.19 : 0.42,
+      ease = Math.min(1, dt * (hp ? 26 : 8))
+    if (this.life !== life) {
+      this.stance = stance
+      this.eye = stance + b.p[1]
+    }
+    // Crouching eases in the air too. Only the height of the feet is followed exactly there.
+    this.stance += (stance - this.stance) * ease
+    if (!b.ground && hp) this.eye = this.stance + b.p[1]
+    else this.eye += (stance + b.p[1] - this.eye) * ease
     this.life = life
     cam.position.set(b.p[0] + offset[0], this.eye + offset[1], b.p[2] + offset[2])
-    cam.rotation.set(pitch + gun.recoil, yaw, 0, 'YXZ')
+    // Recoil at the pitch limit must not tip the camera over the vertical.
+    cam.rotation.set(Math.min(pitch + gun.recoil, Math.PI / 2 - 0.01), yaw, 0, 'YXZ')
     this.remote(history, at, id, dt, now)
     for (const f of this.effects) {
       f.mesh.visible = f.time > now

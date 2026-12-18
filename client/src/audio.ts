@@ -61,6 +61,12 @@ export class Sound {
   listen(p: Vec, yaw: number) {
     if (!this.ctx) return
     const l = this.ctx.listener
+    // Firefox has no listener parameters, only the older setters.
+    if (!l.positionX) {
+      l.setPosition(p[0], p[1] + 1.45, p[2])
+      l.setOrientation(-Math.sin(yaw), 0, -Math.cos(yaw), 0, 1, 0)
+      return
+    }
     l.positionX.value = p[0]
     l.positionY.value = p[1] + 1.45
     l.positionZ.value = p[2]

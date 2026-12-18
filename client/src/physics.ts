@@ -86,8 +86,9 @@ export function step(b: Body, i: Input, weapon: number) {
 export function predict(b: Body, g: Gun, i: Input) {
   g.delay = Math.max(0, g.delay - 1)
   g.recoil = Math.max(0, g.recoil - 0.0019)
-  const down = !!(i.flags & 128),
-    attack = down && (!g.held || g.slot !== 1)
+  const down = !!(i.flags & 128)
+  // The pistol needs a fresh press. One made during its cooldown waits for the slide.
+  g.want = g.slot === 1 && (g.want || (down && !g.held))
   g.held = down
   let action = 0
   const j = g.slot,
@@ -97,24 +98,29 @@ export function predict(b: Body, g: Gun, i: Input) {
     g.reload = 0
     g.delay = R.switch
     g.recoil = 0
+    g.want = false
     action = 3
   } else if (g.reload) {
+    g.want = false
     if (!--g.reload) {
       const take = Math.min(w.mag - g.ammo[j], g.reserve[j])
       g.ammo[j] += take
       g.reserve[j] -= take
     }
   } else if (!g.delay) {
+    const attack = j === 1 ? g.want : down
+    g.want = false
     if (j !== 2 && (i.flags & 256 || !g.ammo[j]) && g.ammo[j] < w.mag && g.reserve[j]) {
       g.reload = w.reload
       action = 2
     } else if (attack && (j === 2 || g.ammo[j])) {
       if (j !== 2) g.ammo[j]--
       g.delay = w.interval
-      g.recoil = Math.min(0.078, g.recoil + w.kick * (b.duck ? 0.76 : 1))
       action = 1
     }
   }
   step(b, i, g.slot)
+  // Like the server, kick with the stance this command ends in.
+  if (action === 1) g.recoil = Math.min(0.078, g.recoil + w.kick * (b.duck ? 0.76 : 1))
   return action
 }

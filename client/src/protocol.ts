@@ -37,6 +37,7 @@ export type Gun = {
   recoil: number
   slot: number
   held: boolean
+  want: boolean
 }
 export function join(name: string) {
   return new Uint8Array([1, ...new TextEncoder().encode(name)])
@@ -138,6 +139,8 @@ export class Decoder {
       type,
       results: !!(flags & 1),
       full: !!(flags & 2),
+      held: !!(flags & 8),
+      want: !!(flags & 16),
       tick,
       remaining,
       hz,

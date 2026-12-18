@@ -50,7 +50,6 @@ let lastTick = 0,
   received = 0,
   at = 0,
   prev = 0,
-  ackHeld = false,
   connected = false
 let down = 0,
   up = 0,
@@ -66,7 +65,9 @@ const pending: Input[] = [],
   cameraOffset: Vec = [0, 0, 0]
 const locked = () => document.pointerLockElement === canvas
 // Embedded browsers may reject pointer lock. Right-drag still lets the player look around.
-let dragLook = false
+let dragLook = false,
+  refused = false,
+  lockWorked = false
 const playing = () => connected && (locked() || dragLook)
 const clock = () => performance.now()
 const resize = () => view?.resize(prefs.fov, prefs.quality, prefs.resolution, prefs.effects)
@@ -105,27 +106,51 @@ const clear = () => {
   flags = pulses = 0
   tab = false
 }
+function menu() {
+  $('pause').hidden = !connected || playing()
+  $('drag-look').hidden = !dragLook || !refused || locked()
+  text('drag-look', lockWorked ? 'Click to capture the mouse' : 'Right-drag to aim')
+}
 function pause() {
   clear()
-  $('pause').hidden = !connected || playing()
-  $('drag-look').hidden = !dragLook || locked()
+  menu()
+}
+// Held buttons survive a refusal, because the fallback keeps asking on every click.
+function deny() {
+  refused = true
+  menu()
+}
+function lock() {
+  try {
+    if (!canvas.requestPointerLock) deny()
+    else canvas.requestPointerLock()?.catch(deny)
+  } catch {
+    deny()
+  }
 }
 function capture() {
   sound.start()
   volume()
   dragLook = true
+  refused = false
   pause()
-  try {
-    canvas.requestPointerLock?.()?.catch(pause)
-  } catch {
-    pause()
-  }
+  lock()
 }
 document.addEventListener('pointerlockchange', () => {
   dragLook = false
+  if (locked()) {
+    lockWorked = true
+    refused = false
+  }
   pause()
 })
-document.addEventListener('pointerlockerror', pause)
+document.addEventListener('pointerlockerror', deny)
+// Ctrl+W and similar browser shortcuts cannot be blocked. Ask before a match is closed by accident.
+window.addEventListener('beforeunload', (e) => {
+  if (!connected) return
+  e.preventDefault()
+  e.returnValue = ''
+})
 canvas.addEventListener('contextmenu', (e) => {
   if (playing()) e.preventDefault()
 })
@@ -141,7 +166,8 @@ const keys: Record<string, number> = {
   KeyA: 4,
   KeyD: 8,
   Space: 16,
-  ControlLeft: 32,
+  // Not Ctrl: the browser keeps Ctrl+W, which would close the tab on a crouched advance.
+  KeyC: 32,
   ShiftLeft: 64,
   KeyR: 256,
 }
@@ -166,7 +192,10 @@ function key(e: KeyboardEvent) {
       if (!e.repeat) pulses |= bit
     } else flags &= ~bit
   }
-  if (pressed && /^Digit[123]$/.test(e.code)) requested = Number(e.code.slice(-1)) - 1
+  if (/^Digit[123]$/.test(e.code)) {
+    e.preventDefault()
+    if (pressed) requested = Number(e.code.slice(-1)) - 1
+  }
 }
 window.addEventListener('keydown', key)
 window.addEventListener('keyup', key)
@@ -181,6 +210,8 @@ window.addEventListener('mousedown', (e) => {
   if (playing() && e.button === 0 && (locked() || e.target === canvas)) {
     flags |= 128
     pulses |= 128
+    // A refusal is often temporary, like Chrome's pause after Esc. Ask again on each click.
+    if (!locked()) lock()
   }
 })
 window.addEventListener('mouseup', (e) => {
@@ -241,7 +272,6 @@ function reconcile(s: Snapshot) {
     yaw = me.yaw
     pitch = me.pitch
     requested = me.slot
-    ackHeld = false
     pulses = 0
     view!.lastFire = -1000
     at = s.tick - 4
@@ -251,8 +281,7 @@ function reconcile(s: Snapshot) {
   received = clock()
   history.push(s)
   if (history.length > 12) history.shift()
-  while (pending.length && (s.ack - pending[0].seq) >>> 0 < 0x80000000)
-    ackHeld = !!(pending.shift()!.flags & 128)
+  while (pending.length && (s.ack - pending[0].seq) >>> 0 < 0x80000000) pending.shift()
   body = { p: [...s.p], v: [...s.v], ground: me.ground, duck: me.duck }
   gun = {
     slot: me.slot,
@@ -261,7 +290,8 @@ function reconcile(s: Snapshot) {
     delay: s.delay,
     reload: s.reload,
     recoil: s.recoil,
-    held: ackHeld,
+    held: s.held,
+    want: s.want,
   }
   if (me.hp && !s.results) {
     for (const cmd of pending) predict(body, gun, cmd)

@@ -5,7 +5,7 @@ use axum::{
         State, WebSocketUpgrade,
         ws::{Message, WebSocket},
     },
-    http::{StatusCode, Uri},
+    http::{HeaderMap, StatusCode, Uri},
     response::{IntoResponse, Response},
     routing::get,
     serve::ListenerExt,
@@ -185,18 +185,34 @@ async fn connect(State(r): State<Room>, ws: WebSocketUpgrade) -> Response {
             session(socket, r).await;
         })
 }
-async fn files(uri: Uri) -> Response {
+async fn files(uri: Uri, request: HeaderMap) -> Response {
     let path = uri.path().trim_start_matches('/');
-    match asset(if path.is_empty() { "index.html" } else { path }) {
-        Some((mime, data)) => (
-            [
-                ("content-type", mime),
-                ("x-content-type-options", "nosniff"),
-            ],
-            data,
-        )
-            .into_response(),
-        None => StatusCode::NOT_FOUND.into_response(),
+    let Some((mime, tag, data)) = asset(if path.is_empty() { "index.html" } else { path }) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    // Vite names everything under assets/ by content hash. Other files revalidate.
+    let cache = if path.starts_with("assets/") {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-cache"
+    };
+    let headers = [
+        ("content-type", mime),
+        ("x-content-type-options", "nosniff"),
+        ("cache-control", cache),
+        ("etag", tag),
+    ];
+    let known = request
+        .get("if-none-match")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| {
+            v.split(',')
+                .any(|t| t.trim().trim_start_matches("W/") == tag)
+        });
+    if known {
+        (StatusCode::NOT_MODIFIED, headers).into_response()
+    } else {
+        (headers, data).into_response()
     }
 }
 pub async fn run() {

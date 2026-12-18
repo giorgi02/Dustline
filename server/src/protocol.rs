@@ -156,7 +156,11 @@ impl Encoder {
         );
         b.extend([
             131,
-            (f.results as u8) | ((full as u8) << 1) | ((scores as u8) << 2),
+            (f.results as u8)
+                | ((full as u8) << 1)
+                | ((scores as u8) << 2)
+                | ((me.guns.held as u8) << 3)
+                | ((me.guns.want as u8) << 4),
         ]);
         b.extend(f.tick.to_le_bytes());
         b.extend(f.time.to_le_bytes());
