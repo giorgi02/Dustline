@@ -109,7 +109,8 @@ export function town(scene: T.Scene) {
         if (h > 4.7 && rand() > 0.35) {
           for (let k = 0; k < 10; k++)
             detail(k % 2 ? 0xe7ce9e : red, u + (k - 4.5) * 0.316, 2.86, 0.65, 0.316, 0.07, 1.48, 0.28)
-          detail(red, u, 2.55, 1.34, 3.16, 0.2, 0.055)
+          // 2 cm wider than the awning so its ends do not share a plane with the outer stripes.
+          detail(red, u, 2.55, 1.34, 3.18, 0.2, 0.055)
         }
       }
       if (h >= 4.7) {
@@ -148,7 +149,16 @@ export function town(scene: T.Scene) {
         for (const up of [-1, 1]) {
           deco.box(0x85532e, X, Y + up * (h / 2 - 0.09), Z + (side * d) / 2, w, 0.17, 0.07)
           deco.box(0x85532e, X + (side * w) / 2, Y + up * (h / 2 - 0.09), Z, 0.07, 0.17, d)
-          deco.box(0x99623a, X + side * (w / 2 - 0.08), Y, Z + up * (d / 2 - 0.08), 0.202, h, 0.202)
+          // Posts stop 1 cm under the lid. Flush with it they would share its plane and z-fight.
+          deco.box(
+            0x99623a,
+            X + side * (w / 2 - 0.08),
+            Y - 0.005,
+            Z + up * (d / 2 - 0.08),
+            0.202,
+            h - 0.01,
+            0.202,
+          )
           deco.box(
             0x544336,
             X + side * (w / 2 - 0.08),
@@ -185,8 +195,9 @@ export function town(scene: T.Scene) {
         if (a < 24) facade(a, Z, Math.PI / 2, d, h)
         if (x > -24) facade(x, Z, -Math.PI / 2, d, h)
       }
+      // Merlons sink 5 cm into the roof, so they sit 1 cm inside the wall face instead of sharing its plane.
       for (let k = x + 0.32; k < a; k += 1.3)
-        for (const s of [z + 0.19, c - 0.19]) deco.box(trim, k, b + 0.19, s, 0.62, 0.48, 0.38)
+        for (const s of [z + 0.2, c - 0.2]) deco.box(trim, k, b + 0.19, s, 0.62, 0.48, 0.38)
       if (tag === 'tower') {
         deco.cylinder(teal, X, b + 0.15, Z, 1.72, 1.81, 0.42, 16)
         deco.put(
@@ -199,9 +210,14 @@ export function town(scene: T.Scene) {
         deco.cylinder(0xf8af4e, X, b + 2, Z, 0.04, 0.21, 1.05)
       }
     } else {
-      brick.box(tag === 'pillar' ? teal : 0xf2c892, X, Y, Z, w, h, d, 0, 0, 0, 3.7)
-      if (tag !== 'step' && tag !== 'vault')
-        deco.box(tag === 'well' ? teal : stone, X, b - 0.09, Z, w + 0.11, 0.18, d + 0.11)
+      // Only one surface may lie at y = b or the two z-fight. A cap's top face is that surface, so the
+      // body stops inside the cap. A deck keeps its paving on top and wears the cap as a rim 2 cm lower.
+      const cap = tag !== 'step' && tag !== 'vault',
+        deck = tag === 'deck',
+        top = cap && !deck ? b - 0.09 : b
+      brick.box(tag === 'pillar' ? teal : 0xf2c892, X, (y + top) / 2, Z, w, top - y, d, 0, 0, 0, 3.7)
+      if (cap)
+        deco.box(tag === 'well' ? teal : stone, X, b - (deck ? 0.11 : 0.09), Z, w + 0.11, 0.18, d + 0.11)
       if (tag === 'pillar') {
         for (const y of [1.3, 2.95, 3.24]) deco.box(trim, X, y, Z, 1.32, 0.16, 1.32)
         deco.cylinder(0xb67838, X, b + 0.3, Z, 0.32, 0.52, 0.65, 8)
