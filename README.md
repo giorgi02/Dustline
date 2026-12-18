@@ -53,9 +53,9 @@ blender --background --factory-startup --python-exit-code 1 --python scripts/mes
 
 ### Weapon models
 
-Open [Dustline-Desert.blend](art/Dustline-Desert.blend) to inspect or edit [the AR-30](docs/sirocco.png), [K-12](docs/k12.png) and [Talon](docs/talon.png). The hands are hidden in the viewport so you can inspect the grips. The original procedural scene remains in [Dustline.blend](art/Dustline.blend).
+Open [Dustline-Walnut.blend](art/Dustline-Walnut.blend) to inspect or edit [the AR-30](docs/sirocco.png), [K-12](docs/k12.png) and [Talon](docs/talon.png). The hands are hidden in the viewport so you can inspect the grips. The repository also contains the earlier [A1, P1 and K1 scene](art/Dustline-Desert.blend). The source ZIP omits that scene to save space. Append `-- --desert` to the export command to recreate it and restore those weapons. The original procedural scene remains in [Dustline.blend](art/Dustline.blend).
 
-The game uses the bundled `client/src/armory.glb`. A regular build works without Blender or Meshy. To regenerate the GLB and the editable Blender scene from the selected A1, P1 and K1 meshes in `art/meshy`, run the following command from the project root using Blender 5.3, then rebuild. Keep a separate copy of any manual edits before regenerating.
+The game uses the bundled `client/src/armory.glb`. A regular build works without Blender or Meshy. To regenerate the GLB and the editable Blender scene from the selected A3, P3 and K3 meshes in `art/meshy`, run the following command from the project root using Blender 5.3, then rebuild. Keep a separate copy of any manual edits before regenerating.
 
 ```sh
 blender --background --factory-startup --python-exit-code 1 --python scripts/meshy_weapons.py

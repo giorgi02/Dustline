@@ -12,6 +12,9 @@ from mathutils import Matrix, Vector
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import blender_weapons as rig
 
+DESERT = '--desert' in sys.argv
+COLLECTION = 'Desert' if DESERT else 'Walnut'
+
 
 def cut(obj, name, point, normal, limit=None):
     """Split off a moving part in source space. Cap both sides of the cut."""
@@ -65,7 +68,7 @@ def load(code, name, grip, scale, width):
     obj, = [o for o in bpy.context.selected_objects if o.type == 'MESH']
     obj.name = obj.data.name = name
     material = obj.data.materials[0]
-    material.name = code + ' Desert'
+    material.name = f'{code} {COLLECTION}'
     image = next(n.image for n in material.node_tree.nodes if n.type == 'TEX_IMAGE')
     image.name = code + ' Base Color'
     rig.log(f'{code}: {len(obj.data.polygons)} triangles, texture {tuple(image.size)}')
@@ -76,6 +79,11 @@ def load(code, name, grip, scale, width):
     if code == 'P1':
         pieces.append(cut(obj, 'K12_Slide', (0,0,.175), (0,0,1)))
         pieces.append(cut(obj, 'K12_Mag', (.300,0,-.261), (.09,0,-1)))
+    if code == 'A3':
+        pieces.append(cut(obj, 'AR30_Mag', (0,0,.007), (0,0,-1), .126))
+    if code == 'P3':
+        pieces.append(cut(obj, 'K12_Slide', (0,0,.174), (0,0,1)))
+        pieces.append(cut(obj, 'K12_Mag', (.335,0,-.240), (.115,0,-1)))
     align = Matrix(((0,width,0),(-scale,0,0),(0,0,scale))).to_4x4()
     align @= Matrix.Translation(-Vector(grip))
     for p in pieces:
@@ -99,6 +107,10 @@ def main():
             bpy.data.objects.remove(obj,do_unlink=True)
         bpy.data.collections.remove(g)
     sets = [
+        load('A3','AR30',(.212,-.009,.078),1.015,1.78),
+        load('P3','K12',(.277,0,.157),.34,.366),
+        load('K3','Talon',(.26,.001,.013),.523,.925),
+    ] if not DESERT else [
         load('A1','AR30',(.166,-.004,.076),1.055,1.23),
         load('P1','K12',(.270,0,.158),.332,.387),
         load('K1','Talon',(.206,0,.008),.52,.595),
@@ -129,7 +141,7 @@ def main():
             view.overlay.show_overlays = False
     bpy.ops.file.pack_all()
     bpy.context.preferences.filepaths.save_version = 0
-    bpy.ops.wm.save_as_mainfile(filepath=str(rig.ART/'Dustline-Desert.blend'),compress=True)
+    bpy.ops.wm.save_as_mainfile(filepath=str(rig.ART/f'Dustline-{COLLECTION}.blend'),compress=True)
     rig.log('Export complete')
 
 
