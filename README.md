@@ -16,12 +16,12 @@ To move the game to another Windows x64 host, copy the release folder. No intern
 | --- | --- |
 | Move, strafe, aim, fire | W A S D, mouse, left mouse button |
 | Jump or maintain hops | Space |
-| Crouch, walk | C, left Shift |
+| Crouch, walk | Hold Ctrl or C, hold Shift |
 | Reload | R |
 | AR-30, K-12, Talon | 1, 2, 3 or wheel |
 | Standings, game menu | Hold Tab, Esc |
 
-Fire short rifle bursts or crouch for accuracy. The pistol fires once per click, and a click during its cooldown fires as soon as the pistol is ready. The knife moves fastest. Walking is silent with every weapon. Crouch is not on Ctrl because browsers reserve Ctrl+W, which closes the tab. The browser asks for confirmation before it closes or reloads a match in progress. The Esc menu releases the pointer and clears held inputs while play continues. Settings include sensitivity, vertical field of view, audio, shadow quality, render scale, effects, crosshair color and size, FPS and network telemetry. Preferences are local to the browser origin.
+Fire short rifle bursts or crouch for accuracy. The pistol fires once per click, and a click during its cooldown fires as soon as the pistol is ready. The knife moves fastest. Walking is silent with every weapon. Either Ctrl key crouches. Use C when moving forward because browsers reserve Ctrl+W to close the tab. The game asks for confirmation before closing or reloading a match in progress. The Esc menu releases the pointer and clears held inputs while play continues. Settings include sensitivity, vertical field of view, audio, shadow quality, render scale, effects, crosshair color and size, FPS and network telemetry. Preferences are local to the browser origin.
 
 Choose **C2** in the lobby to [inspect the Breacher](docs/breacher.png). Drag to rotate, then try each weapon and movement. In a match you see C2 on the other players. The local camera stays in first person.
 

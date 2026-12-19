@@ -103,7 +103,9 @@ async function status() {
 }
 void status()
 setInterval(status, 3500)
+const heldKeys = new Set<string>()
 const clear = () => {
+  heldKeys.clear()
   flags = pulses = 0
   tab = false
 }
@@ -142,8 +144,11 @@ document.addEventListener('pointerlockchange', () => {
   if (locked()) {
     lockWorked = true
     refused = false
+    // A click can regain pointer lock mid-play. Keep the shot and any held keys.
+    menu()
+  } else {
+    pause()
   }
-  pause()
 })
 document.addEventListener('pointerlockerror', deny)
 // Ctrl+W and similar browser shortcuts cannot be blocked. Ask before a match is closed by accident.
@@ -167,9 +172,11 @@ const keys: Record<string, number> = {
   KeyA: 4,
   KeyD: 8,
   Space: 16,
-  // Not Ctrl: the browser keeps Ctrl+W, which would close the tab on a crouched advance.
+  ControlLeft: 32,
+  ControlRight: 32,
   KeyC: 32,
   ShiftLeft: 64,
+  ShiftRight: 64,
   KeyR: 256,
 }
 function key(e: KeyboardEvent) {
@@ -179,7 +186,7 @@ function key(e: KeyboardEvent) {
     e.preventDefault()
     tab = pressed
   }
-  if (e.code === 'Escape') {
+  if (e.code === 'Escape' && pressed) {
     dragLook = false
     if (locked()) document.exitPointerLock()
     else pause()
@@ -189,9 +196,14 @@ function key(e: KeyboardEvent) {
     e.preventDefault()
     const bit = keys[e.code]
     if (pressed) {
+      heldKeys.add(e.code)
       flags |= bit
       if (!e.repeat) pulses |= bit
-    } else flags &= ~bit
+    } else {
+      heldKeys.delete(e.code)
+      // Releasing one binding must not cancel another held for the same action.
+      if (![...heldKeys].some((code) => keys[code] === bit)) flags &= ~bit
+    }
   }
   if (/^Digit[123]$/.test(e.code)) {
     e.preventDefault()

@@ -101,14 +101,30 @@ await run(async () => {
     const a = await player('Rook', true),
       p = a.page
     await p.screenshot({ path: out + 'game.png' })
+    // Read a fresh server snapshot after each change, including overlapping bindings.
+    async function checkCrouch(player, expected) {
+      const tick = player.state.tick
+      for (let i = 0; i < 80 && player.state.tick < tick + 10; i++) await sleep(25)
+      assert(player.state.tick >= tick + 10, 'No fresh snapshots')
+      assert.equal(player.state.players[player.id].duck, expected)
+    }
+    for (const key of ['ControlLeft', 'ControlRight', 'c']) {
+      await p.keyboard.down(key)
+      await checkCrouch(a, true)
+      await p.keyboard.up(key)
+      await checkCrouch(a, false)
+    }
+    await p.keyboard.down('c')
+    await p.keyboard.down('ControlLeft')
+    await p.keyboard.up('c')
+    await checkCrouch(a, true)
+    await p.keyboard.up('ControlLeft')
+    await checkCrouch(a, false)
     await p.keyboard.down('w')
     await sleep(360)
     await p.keyboard.press('Space')
     await sleep(760)
     await p.keyboard.up('w')
-    await p.keyboard.down('c')
-    await sleep(260)
-    await p.keyboard.up('c')
     await p.mouse.down()
     await sleep(420)
     await p.mouse.up()
@@ -137,12 +153,28 @@ await run(async () => {
         assert.equal(b.state.players[b.id].slot, slot - 1)
         await b.page.screenshot({ path: out + 'narrow-' + slot + '.png' })
       }
+      await b.page.keyboard.down('ControlRight')
+      await checkCrouch(b, true)
       await b.page.keyboard.press('Escape')
+      await checkCrouch(b, false)
+      await b.page.keyboard.up('ControlRight')
       await b.page.click('#resume')
       await b.page.waitForSelector('#pause', { state: 'hidden', timeout: 2500 })
       await b.page.mouse.down({ button: 'right' })
       await b.page.mouse.move(140, 270)
       await b.page.mouse.up({ button: 'right' })
+      // Retry pointer lock while crouching and firing after a temporary refusal.
+      await b.page.evaluate(() => delete HTMLCanvasElement.prototype.requestPointerLock)
+      await b.page.keyboard.down('c')
+      await checkCrouch(b, true)
+      await b.page.mouse.down()
+      await b.page.waitForFunction(() => document.pointerLockElement?.id === 'arena', null, {
+        timeout: 2500,
+      })
+      await checkCrouch(b, true)
+      await b.page.mouse.up()
+      await b.page.keyboard.up('c')
+      await checkCrouch(b, false)
     }
     await b.page.keyboard.down('Tab')
     await sleep(300)
