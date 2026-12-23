@@ -50,7 +50,8 @@ let lastTick = 0,
   received = 0,
   at = 0,
   prev = 0,
-  connected = false
+  connected = false,
+  moving = false
 let down = 0,
   up = 0,
   snaps = 0,
@@ -275,7 +276,9 @@ window.addEventListener(
   (e) => {
     if (playing()) {
       e.preventDefault()
-      requested = (requested + (e.deltaY > 0 ? 1 : 2)) % 3
+      // Browsers turn the wheel sideways while Shift, the walk key, is held.
+      const turn = e.deltaY || e.deltaX
+      if (turn) requested = (requested + (turn > 0 ? 1 : 2)) % 3
     }
   },
   { passive: false },
@@ -286,12 +289,13 @@ function send(b: ArrayBuffer) {
     up += b.byteLength
   }
 }
+/** Runs one tick of prediction. Returns false while the local player stands still, waiting for the server. */
 function fixed() {
   if (!connected || !state || state.results || !ws || ws.bufferedAmount > 1024 || pending.length >= 40)
-    return
+    return false
   if (!state.players[id]?.hp) {
     pulses = 0
-    return
+    return false
   }
   const cmd = { seq: ++seq >>> 0, flags: flags | pulses, yaw, pitch, weapon: requested }
   pulses = pulses & 256 && gun.delay && requested === gun.slot ? 256 : 0
@@ -302,6 +306,7 @@ function fixed() {
     sound.play(action, gun.slot)
     if (action === 1) view!.lastFire = clock()
   }
+  return true
 }
 // The input clock runs even when no animation frame is presented.
 const dt = 1000 / R.hz
@@ -310,7 +315,7 @@ setInterval(() => {
   lastTick = Math.max(lastTick, now - dt * 4)
   while (now - lastTick >= dt) {
     lastTick += dt
-    fixed()
+    moving = fixed()
   }
 }, 4)
 function reconcile(s: Snapshot) {
@@ -342,7 +347,8 @@ function reconcile(s: Snapshot) {
   history.push(s)
   if (history.length > 12) history.shift()
   while (pending.length && (s.ack - pending[0].seq) >>> 0 < 0x80000000) pending.shift()
-  body = { p: [...s.p], v: [...s.v], ground: me.ground, duck: me.duck }
+  // The server freezes everyone during the results but still reports their last velocity.
+  body = { p: [...s.p], v: s.results ? [0, 0, 0] : [...s.v], ground: me.ground, duck: me.duck }
   gun = {
     slot: me.slot,
     ammo: [...s.ammo],
@@ -376,8 +382,15 @@ function start(name: string, side: number) {
   socket.binaryType = 'arraybuffer'
   const decoder = new Decoder()
   let error = ''
+  // A silent server would leave the mouse captured behind the menu.
+  const patience = setTimeout(() => {
+    error = 'Server not responding · Try again'
+    socket.close()
+    end()
+  }, 6000)
   socket.onopen = () => socket.send(join(name, side))
   socket.onmessage = (event) => {
+    if (ws !== socket) return
     const buf = event.data as ArrayBuffer
     down += buf.byteLength
     const packet = decoder.read(buf)
@@ -386,6 +399,7 @@ function start(name: string, side: number) {
       send(buf)
     }
     if (packet.type === 129) {
+      clearTimeout(patience)
       id = packet.id
       life = -1
       seq = 0
@@ -420,7 +434,10 @@ function start(name: string, side: number) {
       }
     }
   }
-  socket.onclose = (e) => {
+  function end(clean = true) {
+    clearTimeout(patience)
+    // The timeout ends the attempt before the socket reports that it closed.
+    if (ws !== socket) return
     ws = undefined
     connected = false
     dragLook = false
@@ -429,15 +446,16 @@ function start(name: string, side: number) {
     for (const k of ['hud', 'pause', 'board']) $(k).hidden = true
     $('feed').replaceChildren()
     play.disabled = false
-    text('error', error || (!e.wasClean ? 'Connection lost · Try again' : ''))
+    text('error', error || (!clean ? 'Connection lost · Try again' : ''))
     void status()
   }
+  socket.onclose = (e) => end(e.wasClean)
 }
 $('join').onsubmit = (e) => {
   e.preventDefault()
   if (ws || play.disabled) return
   const name = nick.value.trim()
-  if (!/^[\p{L}\p{N} _.-]{1,16}$/u.test(name)) {
+  if (!/^[\p{L}\p{M}\p{N} _.-]{1,16}$/u.test(name)) {
     text('error', 'Use letters, numbers, spaces, dots, _ or -')
     return
   }
@@ -477,7 +495,7 @@ function frame(now: number) {
   const fraction = Math.min(dt, Math.max(0, clock() - lastTick)) / 1000
   for (let k = 0; k < 3; k++) {
     offset[k] *= Math.exp(-elapsed * 25)
-    cameraOffset[k] = offset[k] + (s.players[id]!.hp ? fraction * body.v[k] : 0)
+    cameraOffset[k] = offset[k] + (moving ? fraction * body.v[k] : 0)
   }
   view.draw(now, elapsed, body, gun, yaw, pitch, life, s.players[id]!.hp, cameraOffset, history, at, id)
   sound.listen(body.p, yaw)

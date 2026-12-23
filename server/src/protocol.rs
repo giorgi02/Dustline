@@ -8,11 +8,18 @@ pub fn hello(bytes: &[u8]) -> Option<(u8, String)> {
     }
     let s = std::str::from_utf8(&bytes[2..]).ok()?.trim();
     if !(1..=16).contains(&s.chars().count())
-        || !s.chars().all(|c| c.is_alphanumeric() || " ._-".contains(c))
+        || !s
+            .chars()
+            .all(|c| c.is_alphanumeric() || mark(c) || " ._-".contains(c))
     {
         return None;
     }
     Some((bytes[1], s.into()))
+}
+/// Many scripts spell words with combining marks, which do not count as alphanumeric.
+fn mark(c: char) -> bool {
+    matches!(c, '\u{300}'..='\u{36f}' | '\u{591}'..='\u{5c7}' | '\u{64b}'..='\u{65f}'
+        | '\u{900}'..='\u{109f}' | '\u{1780}'..='\u{17dd}')
 }
 pub fn input(b: &[u8]) -> Option<Input> {
     if b.len() != 12 || b[0] != 2 {

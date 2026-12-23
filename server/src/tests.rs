@@ -596,3 +596,94 @@ fn teams_start_from_opposite_halves() {
         }
     }
 }
+#[test]
+fn a_gap_does_not_release_the_trigger() {
+    for gap in [0, 3, 4, 40] {
+        let mut g = setup();
+        drive(&mut g, 0, 1, 20);
+        drive(&mut g, FIRE, 1, 20);
+        for _ in 0..gap {
+            g.step()
+        }
+        drive(&mut g, FIRE, 1, 20);
+        assert_eq!(me(&g).guns.ammo[1], 11, "gap {gap}");
+        // A real release and press still fires.
+        drive(&mut g, 0, 1, 8);
+        drive(&mut g, FIRE, 1, 8);
+        assert_eq!(me(&g).guns.ammo[1], 10, "gap {gap}");
+    }
+}
+#[test]
+fn a_burst_keeps_the_taps_it_drops() {
+    for burst in [6, 7, 10] {
+        let mut g = setup();
+        drive(&mut g, 0, 1, 20);
+        for _ in 0..8 {
+            g.step()
+        }
+        let p = g.players[0].as_mut().unwrap();
+        for n in 0..burst {
+            let flags = if n == 0 { FIRE | 16 } else { 0 };
+            assert!(p.enqueue(cmd(p.last + 1, flags, 1)))
+        }
+        assert_eq!(p.queue.len(), 6);
+        g.step();
+        assert_eq!(me(&g).guns.ammo[1], 11, "burst {burst}");
+        assert!(!me(&g).body.ground);
+    }
+}
+#[test]
+fn a_shot_uses_the_aim_of_its_own_command() {
+    let mut g = setup();
+    place(&mut g, 0, [2., 0., 5.]);
+    drive(&mut g, 0, 0, 5);
+    for _ in 0..3 {
+        g.step()
+    }
+    // Two commands run in this tick. The second one turns away.
+    let p = g.players[0].as_mut().unwrap();
+    assert!(p.enqueue(cmd(p.last + 1, FIRE, 0)));
+    let turned = Input {
+        yaw: 1.5,
+        ..cmd(p.last + 1, 0, 0)
+    };
+    assert!(p.enqueue(turned));
+    g.step();
+    assert_eq!(me(&g).input.yaw, 1.5);
+    let shot = g.events.iter().find(|e| e.kind == 1).unwrap();
+    let [x, _, z] = sub(shot.end, shot.start);
+    assert!(z < -1. && x.abs() < 0.1 * -z);
+}
+#[test]
+fn joining_during_results_waits_at_a_spawn() {
+    let mut g = setup();
+    g.remaining = 1;
+    g.step();
+    let id = g.join("Late".into(), 0).unwrap();
+    let late = |g: &Game| {
+        let p = g.players[id].as_ref().unwrap();
+        (p.life, p.hp, p.body.p)
+    };
+    let (life, hp, spot) = late(&g);
+    assert_eq!((life, hp), (0, 0));
+    assert!(MAPS[0].spawns().contains(&spot));
+    for _ in 0..BREAK {
+        g.step()
+    }
+    let (life, hp, spot) = late(&g);
+    assert!(life != 0 && hp == 100 && MAPS[1].spawns().contains(&spot));
+}
+#[test]
+fn nicknames_allow_combining_marks() {
+    for name in [
+        "\u{939}\u{93f}\u{928}\u{94d}\u{926}\u{940}",
+        "\u{10d2}\u{10d8}\u{10dd}",
+        "Jose\u{301}",
+    ] {
+        let packet = [&[1, 0], name.as_bytes()].concat();
+        assert_eq!(hello(&packet).unwrap().1, name)
+    }
+    for name in ["a\u{202e}b", "a\u{200b}b", "\u{1f600}"] {
+        assert!(hello(&[&[1, 0], name.as_bytes()].concat()).is_none())
+    }
+}

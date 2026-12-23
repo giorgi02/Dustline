@@ -143,6 +143,13 @@ await run(async () => {
     await sleep(350)
     await p.screenshot({ path: out + 'knife.png' })
     await p.keyboard.press('1')
+    await sleep(440)
+    // With Shift held the browser reports a horizontal wheel. Both directions must still differ.
+    for (const [delta, slot] of [[100, 1], [-100, 0], [-100, 2], [100, 0]]) {
+      await p.mouse.wheel(delta, 0)
+      await sleep(480)
+      assert.equal(a.state.players[a.id].slot, slot)
+    }
     console.log('input', a.shots, [...a.slots], a.jump, a.crouch, a.moved, a.reload)
     const b = await player('Kite')
     if (process.argv.includes('--narrow')) {
@@ -234,8 +241,18 @@ await run(async () => {
       console.log('Verified final standings and restart')
     }
     await b.page.close()
-    await sleep(450)
+    for (let i = 0; i < 100 && a.state.scores.length > 1 + clients.length; i++) await sleep(50)
     assert.equal(a.state.scores.length, 1 + clients.length)
+    // A server that accepts the connection but never answers returns the player to the menu.
+    const silent = await browser.newPage()
+    await silent.routeWebSocket(/\/ws$/, () => {})
+    await silent.goto(base)
+    await silent.waitForSelector('#play:enabled')
+    await silent.fill('#nick', 'Echo')
+    await silent.click('#play')
+    await silent.locator('#error').filter({ hasText: /not responding/ }).waitFor({ timeout: 9000 })
+    assert(await silent.isEnabled('#play'))
+    await silent.waitForFunction(() => !document.pointerLockElement, null, { timeout: 2500 })
     assert.deepEqual(failures, [])
     assert(a.shots >= 4 && a.jump && a.crouch && a.moved && a.reload && a.slots.size === 3)
   } finally {

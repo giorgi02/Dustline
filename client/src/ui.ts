@@ -147,7 +147,8 @@ function markup(id: string, html: string) {
 }
 export function hud(s: Snapshot, id: number, g: Gun, tab: boolean) {
   const me = s.players[id]!,
-    score = s.scores.find((p) => p.id === id)
+    // The frozen results may list a player who left this seat to a newcomer, who has life 0.
+    score = me.life ? s.scores.find((p) => p.id === id) : undefined
   const sec = Math.ceil(s.remaining / 64)
   text('timer', time(Math.floor(sec / 60)) + ':' + time(sec % 60))
   // Team 0 means the free-for-all room.
@@ -215,7 +216,7 @@ export function hud(s: Snapshot, id: number, g: Gun, tab: boolean) {
       tbody.append(tr)
       continue
     }
-    if (p.id === id && (!s.results || me.life !== 0)) tr.className = 'me'
+    if (p.id === id && me.life) tr.className = 'me'
     for (const value of [
       p.rank,
       p.name,

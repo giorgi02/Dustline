@@ -56,7 +56,7 @@ export class View {
   eye = 0
   stance = 0
   slot = 0
-  life = 0
+  life = -1
   town: ReturnType<typeof town>
   sun: T.DirectionalLight
   level = -1
@@ -154,7 +154,7 @@ export class View {
     this.badge.color.set(sides[team].color)
     for (let i = 0; i < seats; i++) {
       const next = b.players[i],
-        kind = next && i !== id ? characterOf(next.team, next.figure) : -1
+        kind = next?.life && i !== id ? characterOf(next.team, next.figure) : -1
       this.marks[i].visible = false
       // A seat changes character with its team or, in the free-for-all, with a new life.
       this.people[i].forEach((other, k) => {
@@ -221,7 +221,8 @@ export class View {
     const r = this.renderer,
       cam = this.cam,
       j = gun.slot
-    const stance = hp ? (b.duck ? R.duck : R.height) - 0.19 : 0.42,
+    // Life 0 waits for its first round and has no fallen body to look out of.
+    const stance = hp || !life ? (b.duck ? R.duck : R.height) - 0.19 : 0.42,
       ease = Math.min(1, dt * (hp ? 26 : 8))
     if (this.life !== life) {
       this.stance = stance

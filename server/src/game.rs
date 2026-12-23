@@ -124,8 +124,8 @@ pub struct Player {
     /// Score of recent ticks that ended with commands left over, and the fewest left.
     steady: u8,
     slack: u8,
-    /// Queue wait of the command behind the latest shot.
-    lag: u8,
+    /// Command and body behind the latest shot, and how long that command was queued.
+    shot: (Input, Body, u8),
 }
 impl Player {
     pub fn enqueue(&mut self, i: Input) -> bool {
@@ -134,10 +134,11 @@ impl Player {
             return false;
         }
         self.last = i.seq;
-        if self.queue.len() >= 6 {
-            self.queue.pop_front();
-        }
         self.queue.push_back((i, 0));
+        if self.queue.len() > 6 {
+            let taps = self.queue.pop_front().unwrap().0.flags & TAPS;
+            self.queue[0].0.flags |= taps
+        }
         true
     }
     fn pose(&self, ping: u16, wait: u8) -> Body {
@@ -235,12 +236,16 @@ impl Game {
                 team,
                 ..Default::default()
             },
-            queue: VecDeque::with_capacity(6),
+            queue: VecDeque::with_capacity(7),
             history: VecDeque::with_capacity(11),
             ..Default::default()
         });
-        if self.results.is_none() {
-            self.spawn(id, HOME)
+        self.spawn(id, HOME);
+        if self.results.is_some() {
+            // Wait at a spawn point for the next round. Life 0 tells clients not to draw a body.
+            let p = self.players[id].as_mut().unwrap();
+            p.hp = 0;
+            p.life = 0
         }
         Ok(id)
     }
@@ -291,7 +296,8 @@ impl Game {
         }
         let p = self.players[id].as_mut().unwrap();
         let Some(pos) = pos else { return };
-        self.serial = self.serial.wrapping_add(1);
+        // Life 0 is reserved for players who wait for their first round.
+        self.serial = self.serial.wrapping_add(1).max(1);
         p.life = self.serial;
         p.figure = (p.stats.team == 0 && random(&mut self.seed) > 0.) as u8;
         p.hp = 100;
@@ -411,9 +417,11 @@ impl Game {
                         ..p.input
                     }
                 };
+                let held = p.guns.held;
                 let act = p.guns.update(cmd);
-                if act == 1 {
-                    p.lag = wait
+                if p.idle > 0 {
+                    // Missing commands do not release the trigger, or a pistol would fire again after a gap.
+                    p.guns.held = held
                 }
                 action = action.max(act);
                 let old = p.body;
@@ -422,6 +430,10 @@ impl Game {
                     p.body.step(cmd, p.guns.slot as usize, map)
                 } else {
                     p.credit = (p.credit + 1).min(3)
+                }
+                if act == 1 {
+                    // A second command in this tick must not redirect the shot.
+                    p.shot = (cmd, p.body, wait)
                 }
                 if turn > 0 {
                     p.credit -= 1
@@ -495,28 +507,29 @@ impl Game {
         let p = self.players[id].as_mut().unwrap();
         let slot = p.guns.slot;
         let w = &R.weapons[slot as usize];
-        let o = eye(p.body.p, p.body.duck);
+        let (cmd, body, lag) = p.shot;
+        let o = eye(body.p, body.duck);
         let spread = if slot == 2 {
             0.
         } else {
             w.spread
-                + if p.body.ground {
-                    p.body.speed() * 0.0026
+                + if body.ground {
+                    body.speed() * 0.0026
                 } else {
                     0.04
                 }
                 + p.guns.recoil * 0.28
-        } * if p.body.duck { 0.58 } else { 1. };
-        let (s, c) = (p.input.yaw + random(&mut self.seed) * spread).sin_cos();
+        } * if body.duck { 0.58 } else { 1. };
+        let (s, c) = (cmd.yaw + random(&mut self.seed) * spread).sin_cos();
         // Recoil at the pitch limit must not carry the shot over the vertical.
-        let aim = p.input.pitch + p.guns.recoil + random(&mut self.seed) * spread;
+        let aim = cmd.pitch + p.guns.recoil + random(&mut self.seed) * spread;
         let (v, u) = aim.min(FRAC_PI_2 - 0.001).sin_cos();
         let d = [-s * u, v, -c * u];
-        p.guns.recoil = (p.guns.recoil + w.kick * if p.body.duck { 0.76 } else { 1. }).min(0.078);
+        p.guns.recoil = (p.guns.recoil + w.kick * if body.duck { 0.76 } else { 1. }).min(0.078);
         let mut dist = MAPS[self.map].trace(o, d).min(w.range);
         let mut victim = NONE;
         let mut head = false;
-        let (ping, lag) = (p.stats.ping, p.lag);
+        let ping = p.stats.ping;
         let team = p.stats.team as usize;
         let p = self.players[id].as_ref().unwrap();
         for (j, other) in self.players.iter().enumerate() {
