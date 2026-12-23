@@ -3,7 +3,32 @@ import { town } from './town.ts'
 import { lights } from './geometry.ts'
 import { hands, soldier } from './models.ts'
 import { R, speed } from './physics.ts'
+import { characterOf, characters, seats, sides } from './teams.ts'
 import type { Body, Gun, Shot, Snapshot, Vec } from './protocol.ts'
+
+type Soldier = ReturnType<typeof soldier>
+/** A chevron over teammates. It ignores depth, so it also shows through walls. */
+function marker() {
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = 64
+  const pen = canvas.getContext('2d')!
+  pen.beginPath()
+  for (const [x, y] of [[8, 14], [32, 34], [56, 14], [56, 30], [32, 52], [8, 30]]) pen.lineTo(x, y)
+  pen.closePath()
+  pen.lineWidth = 7
+  pen.lineJoin = 'round'
+  pen.strokeStyle = '#0009'
+  pen.stroke()
+  pen.fillStyle = 'white'
+  pen.fill()
+  return new T.SpriteMaterial({
+    map: new T.CanvasTexture(canvas),
+    sizeAttenuation: false,
+    depthTest: false,
+    depthWrite: false,
+    fog: false,
+  })
+}
 
 export class View {
   renderer: T.WebGLRenderer
@@ -12,7 +37,10 @@ export class View {
   cam = new T.PerspectiveCamera(75, 1, 0.04, 200)
   vm = new T.PerspectiveCamera(60, 1, 0.015, 4)
   models = [0, 1, 2].map(hands)
-  people = Array.from({ length: 16 }, () => soldier())
+  /** Each seat keeps the models it has shown, built when a player first needs one. */
+  people = Array.from({ length: seats }, (): (Soldier | undefined)[] => characters.map(() => undefined))
+  badge = marker()
+  marks = Array.from({ length: seats }, () => new T.Sprite(this.badge))
   frustum = new T.Frustum()
   viewProjection = new T.Matrix4()
   playerBounds = new T.Sphere(new T.Vector3(), 1.55)
@@ -51,7 +79,12 @@ export class View {
     const rim = new T.DirectionalLight(0xc0deff, 1.25)
     rim.position.set(2, 3, -4)
     this.overlay.add(...this.models.map((m) => m.root), this.flash, rim)
-    this.scene.add(...this.effects.map((p) => p.mesh))
+    for (const mark of this.marks) {
+      mark.scale.setScalar(0.034)
+      mark.renderOrder = 10
+      mark.visible = false
+    }
+    this.scene.add(...this.effects.map((p) => p.mesh), ...this.marks)
   }
   /** Shows the map a state packet names. The static shadows are drawn again for it. */
   map(index: number) {
@@ -117,15 +150,21 @@ export class View {
       a = state
     }
     const t = a.tick === b.tick ? 1 : Math.max(0, Math.min(1, (at - a.tick) / (b.tick - a.tick)))
-    for (let i = 0; i < 16; i++) {
-      const model = this.people[i],
-        root = model.root,
-        next = b.players[i]
-      if (!next || i === id) {
-        root.removeFromParent()
-        model.died = 0
-        continue
-      }
+    const team = b.players[id]?.team || 0
+    this.badge.color.set(sides[team].color)
+    for (let i = 0; i < seats; i++) {
+      const next = b.players[i],
+        kind = next && i !== id ? characterOf(next.team) : -1
+      this.marks[i].visible = false
+      // A seat can pass from one team to the other.
+      this.people[i].forEach((other, k) => {
+        if (!other || k === kind) return
+        other.root.removeFromParent()
+        other.died = 0
+      })
+      if (!next || kind < 0) continue
+      const model = (this.people[i][kind] ??= soldier(kind)),
+        root = model.root
       const old = a.players[i]?.life === next.life ? a.players[i]! : next
       const x = old.p[0] + (next.p[0] - old.p[0]) * t,
         y = old.p[1] + (next.p[1] - old.p[1]) * t,
@@ -136,6 +175,10 @@ export class View {
       if ((model.died && now - model.died > 450) || !this.frustum.intersectsSphere(this.playerBounds)) {
         root.removeFromParent()
         continue
+      }
+      if (team && next.team === team && next.hp) {
+        this.marks[i].visible = true
+        this.marks[i].position.set(x, y + (next.duck ? R.duck : R.height) + 0.3, z)
       }
       const dy = next.yaw - old.yaw
       const dist = Math.hypot(root.position.x - x, root.position.z - z)

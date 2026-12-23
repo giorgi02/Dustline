@@ -12,8 +12,8 @@ import {
 } from './protocol.ts'
 import { predict, setMap, maps, R } from './physics.ts'
 import { View } from './render.ts'
-import { loadArmory } from './models.ts'
-import { loadCharacter } from './operator.ts'
+import { loadArmory, loadCharacters } from './models.ts'
+import { half, seats, sides } from './teams.ts'
 import { setupPreview } from './preview.ts'
 import { Sound } from './audio.ts'
 import { $, text, prefs, options, hud, feedback } from './ui.ts'
@@ -23,7 +23,7 @@ const canvas = $('arena') as HTMLCanvasElement,
   sound = new Sound()
 const play = $('play') as HTMLButtonElement
 play.disabled = true
-Promise.all([loadArmory(), loadCharacter()])
+Promise.all([loadArmory(), loadCharacters()])
   .then(() => {
     play.disabled = false
     setupPreview()
@@ -85,6 +85,46 @@ $('random').onclick = () => {
     ] + Math.floor(10 + Math.random() * 90)
   nick.focus()
 }
+// The room is remembered. The team is picked by the player and never preselected.
+let teams = localStorage.getItem('dustline.mode') === 'teams',
+  team = 0,
+  online = new Uint8Array()
+function lobby() {
+  const [, free = 0, map = 0, arena = 0, ...members] = online
+  const total = [free, (members[0] || 0) + (members[1] || 0)]
+  for (const [i, n] of total.entries()) text('count-' + i, online.length ? n + ' / ' + seats : '')
+  document.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((button) => {
+    button.setAttribute('aria-pressed', String((button.dataset.mode === '1') === teams))
+  })
+  document.querySelectorAll<HTMLButtonElement>('[data-team]').forEach((button) => {
+    const side = Number(button.dataset.team),
+      n = members[side - 1] || 0
+    button.style.setProperty('--team', sides[side].color)
+    button.setAttribute('aria-pressed', String(side === team))
+    button.disabled = n >= half
+    text('side-' + side, n >= half ? 'Full' : n + ' / ' + half)
+  })
+  $('teams').hidden = !teams
+  text('mode', teams ? 'Team deathmatch' : 'Free-for-all')
+  text('count', (online.length ? total[+teams] : '—') + ' / ' + seats)
+  text('map', (maps[teams ? arena : map] || maps[0]).name)
+}
+document.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((button) => {
+  button.onclick = () => {
+    teams = button.dataset.mode === '1'
+    localStorage.setItem('dustline.mode', teams ? 'teams' : 'ffa')
+    text('error', '')
+    lobby()
+  }
+})
+document.querySelectorAll<HTMLButtonElement>('[data-team]').forEach((button) => {
+  button.onclick = () => {
+    team = Number(button.dataset.team)
+    text('error', '')
+    lobby()
+  }
+})
+lobby()
 async function status() {
   if (ws) return
   try {
@@ -93,13 +133,13 @@ async function status() {
     if (data[0] !== 128) throw Error()
     text('status', 'Server online')
     $('led').className = 'ok'
-    text('count', data[1] + ' / 16')
-    text('map', maps[data[2]]?.name || maps[0].name)
+    online = data
   } catch {
     text('status', 'Server offline')
     $('led').className = ''
-    text('count', '— / 16')
+    online = new Uint8Array()
   }
+  lobby()
 }
 void status()
 setInterval(status, 3500)
@@ -329,14 +369,14 @@ function reconcile(s: Snapshot) {
   }
   hud(s, id, gun, tab)
 }
-function start(name: string) {
+function start(name: string, side: number) {
   const socket = (ws = new WebSocket(
     (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws',
   ))
   socket.binaryType = 'arraybuffer'
   const decoder = new Decoder()
   let error = ''
-  socket.onopen = () => socket.send(join(name))
+  socket.onopen = () => socket.send(join(name, side))
   socket.onmessage = (event) => {
     const buf = event.data as ArrayBuffer
     down += buf.byteLength
@@ -360,7 +400,12 @@ function start(name: string) {
       requestAnimationFrame(frame)
     }
     if (packet.type === 255)
-      error = packet.reason === 2 ? 'Server full · 16 players' : 'Choose a different nickname'
+      error =
+        packet.reason === 3
+          ? sides[side].name + ' are full · Choose the other team'
+          : packet.reason === 2
+            ? 'Server full · 16 players'
+            : 'Choose a different nickname'
     if (packet.type === 131) reconcile(packet)
     if (packet.type === 132 && state) {
       const e = packet
@@ -396,6 +441,10 @@ $('join').onsubmit = (e) => {
     text('error', 'Use letters, numbers, spaces, dots, _ or -')
     return
   }
+  if (teams && !team) {
+    text('error', 'Choose a team')
+    return
+  }
   try {
     view ??= new View(canvas)
     resize()
@@ -407,7 +456,7 @@ $('join').onsubmit = (e) => {
   text('error', '')
   play.disabled = true
   capture()
-  start(name)
+  start(name, teams ? team : 0)
 }
 function frame(now: number) {
   if (!connected) return

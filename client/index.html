@@ -14,8 +14,8 @@
           <i id="led"></i><span id="status">Connecting</span><b></b><i data-icon="users"></i
           ><span id="count">0 / 16</span>
         </div>
-        <button id="open-operator" disabled title="View C2" aria-label="View C2">
-          <i data-icon="user"></i>C2
+        <button id="open-operator" disabled title="View the fighters">
+          <i data-icon="user"></i>Fighters
         </button>
         <button id="mute" aria-label="Mute audio" title="Toggle audio">
           <i data-icon="volume"></i>
@@ -24,10 +24,21 @@
       <main>
         <h1>DUSTLINE</h1>
         <div id="meta">
-          <i data-icon="target"></i>Free-for-all <b></b><i data-icon="map"></i><span id="map">Sirocco</span> <b></b
+          <i data-icon="target"></i><span id="mode">Free-for-all</span> <b></b><i data-icon="map"></i><span id="map">Sirocco</span> <b></b
           ><i data-icon="clock"></i>05:00
         </div>
         <form id="join">
+          <div class="modes" role="group" aria-label="Game mode">
+            <button type="button" data-mode="0">Free-for-all <small id="count-0"></small></button
+            ><button type="button" data-mode="1">Teams <small id="count-1"></small></button>
+          </div>
+          <div class="teams" id="teams" role="group" aria-label="Team" hidden>
+            <button type="button" data-team="1">
+              <img src="/breacher.png" alt="" /><span>Breachers</span><small id="side-1"></small></button
+            ><button type="button" data-team="2">
+              <img src="/nomad.png" alt="" /><span>Nomads</span><small id="side-2"></small>
+            </button>
+          </div>
           <label for="nick">Nickname</label>
           <div class="field">
             <i data-icon="user"></i
@@ -54,6 +65,8 @@
     </section>
     <div id="hud" hidden>
       <div id="timer"></div>
+      <div id="score-1" class="score" hidden></div>
+      <div id="score-2" class="score" hidden></div>
       <div id="stats"></div>
       <div id="drag-look" hidden>Right-drag to aim</div>
       <div id="feed"></div>
@@ -72,7 +85,7 @@
     </div>
     <section class="shade" id="board" hidden>
       <article>
-        <small><span id="place">SIROCCO</span> &nbsp; / &nbsp; FREE-FOR-ALL</small>
+        <small><span id="place">SIROCCO</span> &nbsp; / &nbsp; <span id="rules">FREE-FOR-ALL</span></small>
         <h2 id="round"></h2>
         <table>
           <thead>
@@ -98,12 +111,13 @@
         ><button id="leave">Leave game</button>
       </article>
     </section>
-    <dialog id="operator" aria-labelledby="c2-title">
+    <dialog id="operator" aria-labelledby="operator-title">
       <div class="head">
-        <h2 id="c2-title"><span>C2</span> Breacher</h2>
+        <h2 id="operator-title"><span id="operator-code">C2</span> <em id="operator-name">Breacher</em></h2>
         <button data-close aria-label="Close"><i data-icon="close"></i></button>
       </div>
-      <canvas id="turntable" aria-label="Drag to rotate C2"></canvas>
+      <canvas id="turntable" aria-label="Drag to rotate the fighter"></canvas>
+      <div class="who"><button>Breacher</button><button>Nomad</button></div>
       <div class="kit"><button>AR-30</button><button>K-12</button><button>Talon</button></div>
       <div class="motion">
         <button>Stand</button><button>Walk</button><button>Run</button><button>Crouch</button>

@@ -31,12 +31,15 @@ struct Room {
     stop: watch::Sender<bool>,
     limit: Arc<Semaphore>,
     fps: u32,
+    mode: &'static str,
 }
+/// The free-for-all room, then the team room. Each has its own match and simulation thread.
+type Host = [Room; 2];
 struct Seat(Room, usize);
 impl Drop for Seat {
     fn drop(&mut self) {
         self.0.game.lock().unwrap().leave(self.1);
-        info!(id = self.1, "left");
+        info!(room = self.0.mode, id = self.1, "left");
     }
 }
 fn simulate(room: Room) {
@@ -76,6 +79,7 @@ fn simulate(room: Room) {
             let hz = ticks as f64 / start.elapsed().as_secs_f64();
             rate = (hz * 100.).round() as u16;
             info!(
+                room = room.mode,
                 players = room.game.lock().unwrap().count(),
                 hz = rate as f64 / 100.,
                 mean_us = cost / ticks as u128,
@@ -102,23 +106,25 @@ async fn send(ws: &mut WebSocket, b: impl Into<axum::body::Bytes>) -> Option<()>
     .ok()?
     .ok()
 }
-async fn session(mut ws: WebSocket, r: Room) -> Option<()> {
-    let Message::Binary(name) = timeout(Duration::from_secs(7), ws.recv())
+async fn session(mut ws: WebSocket, host: Host) -> Option<()> {
+    let Message::Binary(b) = timeout(Duration::from_secs(7), ws.recv())
         .await
         .ok()??
         .ok()?
     else {
         return None;
     };
-    let Some(name) = nickname(&name) else {
+    let Some((side, name)) = hello(&b) else {
         return send(&mut ws, vec![255, 1]).await;
     };
-    let seat = r.game.lock().unwrap().join(name);
-    let Some(id) = seat else {
-        return send(&mut ws, vec![255, 2]).await;
+    let r = host[side.min(1) as usize].clone();
+    let seat = r.game.lock().unwrap().join(name, side);
+    let id = match seat {
+        Ok(id) => id,
+        Err(reason) => return send(&mut ws, vec![255, reason]).await,
     };
     let _seat = Seat(r.clone(), id);
-    info!(id, "joined");
+    info!(room = r.mode, id, side, "joined");
     let mut effects = r.effects.subscribe();
     let mut frames = r.frames.subscribe();
     let mut stop = r.stop.subscribe();
@@ -172,8 +178,8 @@ async fn session(mut ws: WebSocket, r: Room) -> Option<()> {
     }
     None
 }
-async fn connect(State(r): State<Room>, ws: WebSocketUpgrade) -> Response {
-    let Ok(guard) = r.limit.clone().try_acquire_owned() else {
+async fn connect(State(host): State<Host>, ws: WebSocketUpgrade) -> Response {
+    let Ok(guard) = host[0].limit.clone().try_acquire_owned() else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
     ws.max_message_size(64)
@@ -182,7 +188,7 @@ async fn connect(State(r): State<Room>, ws: WebSocketUpgrade) -> Response {
         .max_write_buffer_size(16384)
         .on_upgrade(move |socket| async move {
             let _guard = guard;
-            session(socket, r).await;
+            session(socket, host).await;
         })
 }
 async fn files(uri: Uri, request: HeaderMap) -> Response {
@@ -239,7 +245,7 @@ pub async fn run() {
         .expect("Unable to bind DUST_BIND");
     let port = listener.local_addr().unwrap().port();
     println!(
-        "\nDUSTLINE  /  {}  /  Free-for-all deathmatch\n16 players   300 seconds   64 Hz   {fps} snapshots/s",
+        "\nDUSTLINE  /  {}  /  Free-for-all and team deathmatch\n16 players per room   300 seconds   64 Hz   {fps} snapshots/s",
         MAPS.each_ref().map(|m| m.name.as_str()).join(" and ")
     );
     if address.ip().is_unspecified() || address.ip().is_loopback() {
@@ -255,31 +261,43 @@ pub async fn run() {
         }
     }
     println!("Press Ctrl+C to stop\n");
-    let mut game = Game::default();
-    game.map = map;
-    let room = Room {
-        game: Arc::new(Mutex::new(game)),
-        frames: watch::channel(Default::default()).0,
-        effects: broadcast::channel(128).0,
-        stop: watch::channel(false).0,
-        limit: Arc::new(Semaphore::new(32)),
-        fps,
-    };
-    let other = room.clone();
-    let worker = std::thread::spawn(move || simulate(other));
-    let app =
-        Router::new()
-            .route("/ws", get(connect))
-            .route(
-                "/ws/status",
-                get(|State(r): State<Room>| async move {
+    let stop = watch::channel(false).0;
+    let limit = Arc::new(Semaphore::new(64));
+    let host: Host = ["ffa", "teams"].map(|mode| {
+        let mut game = Game::default();
+        game.map = map;
+        Room {
+            game: Arc::new(Mutex::new(game)),
+            frames: watch::channel(Default::default()).0,
+            effects: broadcast::channel(128).0,
+            stop: stop.clone(),
+            limit: limit.clone(),
+            fps,
+            mode,
+        }
+    });
+    let workers = host
+        .clone()
+        .map(|room| std::thread::spawn(move || simulate(room)));
+    let app = Router::new()
+        .route("/ws", get(connect))
+        .route(
+            "/ws/status",
+            get(|State(host): State<Host>| async move {
+                let [(free, map, _), (_, arena, sides)] = host.each_ref().map(|r| {
                     let g = r.game.lock().unwrap();
-                    vec![128, g.count() as u8, g.map as u8]
-                }),
-            )
-            .fallback(get(files))
-            .with_state(room.clone());
-    let stop = room.stop.clone();
+                    (
+                        g.count() as u8,
+                        g.map as u8,
+                        [1, 2].map(|t| g.side(t) as u8),
+                    )
+                });
+                vec![128, free, map, arena, sides[0], sides[1]]
+            }),
+        )
+        .fallback(get(files))
+        .with_state(host);
+    let signal = stop.clone();
     let server = axum::serve(
         listener.tap_io(|io| {
             let _ = io.set_nodelay(true);
@@ -288,10 +306,12 @@ pub async fn run() {
     )
     .with_graceful_shutdown(async move {
         let _ = tokio::signal::ctrl_c().await;
-        stop.send_replace(true);
+        signal.send_replace(true);
     });
     let result = server.await;
-    room.stop.send_replace(true);
-    worker.join().unwrap();
+    stop.send_replace(true);
+    for worker in workers {
+        worker.join().unwrap()
+    }
     result.unwrap();
 }

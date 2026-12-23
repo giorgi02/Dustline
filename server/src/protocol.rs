@@ -1,17 +1,18 @@
 use crate::{game::*, world::*};
 use std::f32::consts::PI;
 pub const UNIT: f32 = 32767. / PI;
-pub fn nickname(bytes: &[u8]) -> Option<String> {
-    if !(2..=49).contains(&bytes.len()) || bytes[0] != 1 {
+/// Reads a join request as its side and nickname. Side 0 is the free-for-all room, 1 and 2 are teams.
+pub fn hello(bytes: &[u8]) -> Option<(u8, String)> {
+    if !(3..=50).contains(&bytes.len()) || bytes[0] != 1 || bytes[1] > 2 {
         return None;
     }
-    let s = std::str::from_utf8(&bytes[1..]).ok()?.trim();
+    let s = std::str::from_utf8(&bytes[2..]).ok()?.trim();
     if !(1..=16).contains(&s.chars().count())
         || !s.chars().all(|c| c.is_alphanumeric() || " ._-".contains(c))
     {
         return None;
     }
-    Some(s.into())
+    Some((bytes[1], s.into()))
 }
 pub fn input(b: &[u8]) -> Option<Input> {
     if b.len() != 12 || b[0] != 2 {
@@ -89,7 +90,7 @@ impl Frame {
                 life: p.life,
                 xyz: p.body.p.map(|x| (x * 100.).round() as i16),
                 aim: [p.input.yaw, p.input.pitch].map(|x| (x * UNIT).round() as i16),
-                flags: p.body.duck as u8 | ((p.body.ground as u8) << 1),
+                flags: p.body.duck as u8 | ((p.body.ground as u8) << 1) | (p.stats.team << 2),
                 hp: p.hp,
                 slot: p.guns.slot,
             };
@@ -115,10 +116,13 @@ impl Frame {
             (std::cmp::Reverse(s.kills), s.deaths, i)
         });
         f.roster.push(ids.len() as u8);
+        for v in g.score {
+            f.roster.extend(v.to_le_bytes())
+        }
         for i in ids {
             let p = scores[i].unwrap();
             let rank = 1 + scores.iter().flatten().filter(|s| s.beats(p)).count();
-            f.roster.extend([i as u8, rank as u8]);
+            f.roster.extend([i as u8, rank as u8, p.team]);
             for v in [p.kills, p.deaths, p.ping] {
                 f.roster.extend(v.to_le_bytes())
             }

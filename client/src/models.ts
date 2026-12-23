@@ -2,7 +2,9 @@ import * as T from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import armoryUrl from './armory.glb?url'
-import { operator } from './operator.ts'
+import breacherUrl from './breacher.glb?url'
+import nomadUrl from './nomad.glb?url'
+import { loadCharacter, operator, type Character } from './operator.ts'
 
 const slots = ['AR30', 'K12', 'Talon']
 const parts = new Map<string, T.BufferGeometry>()
@@ -54,6 +56,11 @@ export function hands(slot: number) {
   if (slide) root.add(slide)
   return { root, magazine, slide }
 }
-export function soldier() {
-  return operator(remoteWeapons)
+/** In the order of the list in teams.ts. */
+let loaded: Character[] = []
+export async function loadCharacters() {
+  loaded = await Promise.all([breacherUrl, nomadUrl].map(loadCharacter))
+}
+export function soldier(character: number) {
+  return operator(loaded[character], remoteWeapons)
 }

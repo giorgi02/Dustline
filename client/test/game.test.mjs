@@ -18,6 +18,7 @@ test('little endian controls, effects and truncated packets', () => {
   assert.deepEqual(e.start, [1, 2, -1])
   assert.equal(e.victim, 4)
   assert.throws(() => d.read(Uint8Array.of(131, 0).buffer))
+  assert.deepEqual([...join('Vega', 2)], [1, 2, 86, 101, 103, 97])
 })
 test('fixed step motion, crouch passage, stairs and diagonal cap', () => {
   const a = body(8, 0, -17)
@@ -137,10 +138,46 @@ test(
         await sleep(70)
         assert.deepEqual(
           [...new Uint8Array(await (await fetch(base + '/ws/status')).arrayBuffer())],
-          [128, 0, 0],
+          [128, 0, 0, 0, 0, 0],
         )
       } finally {
         for (const c of clients) c.ws.close()
       }
     }),
+)
+test('team room is separate, holds eight a side and reports both teams', { timeout: 12000 }, () =>
+  run(async () => {
+    const status = async () => [...new Uint8Array(await (await fetch(base + '/ws/status')).arrayBuffer())]
+    async function refusal(side) {
+      const socket = new WebSocket(url)
+      await once(socket, 'open')
+      const reply = once(socket, 'message')
+      socket.send(join('Extra', side))
+      const [bytes] = await reply
+      return [...bytes]
+    }
+    const teams = await traffic(16, true)
+    const free = await traffic(2)
+    try {
+      await sleep(200)
+      assert.deepEqual(await status(), [128, 2, 0, 0, 8, 8])
+      const s = teams[1].state
+      assert.equal(s.scores.length, 16)
+      assert.deepEqual(s.teams, [0, 0])
+      for (const row of s.scores) {
+        assert.equal(row.team, 1 + (Number(row.name.slice(4)) % 2))
+        assert.equal(s.players[row.id].team, row.team)
+        assert(s.players[row.id].ground)
+      }
+      assert.equal(free[0].state.scores.length, 2)
+      assert(free[0].state.scores.every((row) => row.team === 0))
+      assert.deepEqual(await refusal(1), [255, 2])
+      teams[0].ws.close()
+      await sleep(150)
+      assert.deepEqual(await refusal(2), [255, 3])
+      assert.deepEqual(await status(), [128, 2, 0, 0, 7, 8])
+    } finally {
+      for (const c of [...teams, ...free]) c.ws.close()
+    }
+  }),
 )

@@ -2,6 +2,8 @@ use crate::world::*;
 use std::{collections::VecDeque, f32::consts::FRAC_PI_2, sync::Arc};
 
 pub const N: usize = 16;
+/// Seats per team. Two full teams fill the room.
+pub const SIDE: usize = N / 2;
 pub const NONE: u8 = 255;
 pub const ROUND: u32 = 300 * 64;
 pub const BREAK: u32 = 8 * 64;
@@ -10,6 +12,9 @@ pub const RESPAWN: u32 = 2 * 64;
 const TRIM: u8 = 16;
 /// Taps that survive when their command is retired: jump, fire and reload.
 const TAPS: u16 = 16 | FIRE | RELOAD;
+/// Spawn score of a team's own half. Nearby opponents outweigh it during a round, never at its start.
+const HOME: f32 = 8.;
+const OPENING: f32 = 1000.;
 
 #[derive(Clone, Default)]
 pub struct Stats {
@@ -17,8 +22,13 @@ pub struct Stats {
     pub kills: u16,
     pub deaths: u16,
     pub ping: u16,
+    /// 0 in a free-for-all, otherwise 1 or 2.
+    pub team: u8,
 }
 impl Stats {
+    pub fn allied(&self, other: &Stats) -> bool {
+        self.team != 0 && self.team == other.team
+    }
     pub fn beats(&self, other: &Stats) -> bool {
         self.kills > other.kills || (self.kills == other.kills && self.deaths < other.deaths)
     }
@@ -156,6 +166,8 @@ pub struct Game {
     pub players: [Option<Player>; N],
     pub results: Option<[Option<Stats>; N]>,
     pub events: Vec<Event>,
+    /// Eliminations per team this round. Kept apart from players, who may leave.
+    pub score: [u16; 2],
     /// Index into MAPS. The next map loads when a new round starts.
     pub map: usize,
     serial: u16,
@@ -170,6 +182,7 @@ impl Default for Game {
             players: Default::default(),
             results: None,
             events: Vec::with_capacity(48),
+            score: [0; 2],
             map: 0,
             serial: 0,
             seed: 0x97acde43,
@@ -203,11 +216,20 @@ impl Game {
     pub fn count(&self) -> usize {
         self.players.iter().flatten().count()
     }
-    pub fn join(&mut self, name: String) -> Option<usize> {
-        let id = self.players.iter().position(Option::is_none)?;
+    pub fn side(&self, team: u8) -> usize {
+        let members = self.players.iter().flatten();
+        members.filter(|p| p.stats.team == team).count()
+    }
+    /// Seats a player or returns the refusal code to send, 2 room full or 3 team full.
+    pub fn join(&mut self, name: String, team: u8) -> Result<usize, u8> {
+        let id = self.players.iter().position(Option::is_none).ok_or(2)?;
+        if team != 0 && self.side(team) >= SIDE {
+            return Err(3);
+        }
         self.players[id] = Some(Player {
             stats: Stats {
                 name: name.into(),
+                team,
                 ..Default::default()
             },
             queue: VecDeque::with_capacity(6),
@@ -215,26 +237,32 @@ impl Game {
             ..Default::default()
         });
         if self.results.is_none() {
-            self.spawn(id)
+            self.spawn(id, HOME)
         }
-        Some(id)
+        Ok(id)
     }
     pub fn leave(&mut self, id: usize) {
         self.players[id] = None;
         if self.count() == 0 {
             self.remaining = ROUND;
-            self.results = None
+            self.results = None;
+            self.score = [0; 2]
         }
     }
-    fn spawn(&mut self, id: usize) {
+    fn spawn(&mut self, id: usize, home: f32) {
         let mut best = f32::NEG_INFINITY;
         let mut pos = None;
         let map = &MAPS[self.map];
+        let own = &self.players[id].as_ref().unwrap().stats;
         for &spot in map.spawns() {
             if !map.clear(spot, R.height) {
                 continue;
             }
             let mut score = random(&mut self.seed) * 1.4;
+            // Teams start from opposite halves of the map.
+            if (own.team == 1 && spot[2] <= 0.) || (own.team == 2 && spot[2] >= 0.) {
+                score += home
+            }
             let mut nearest = 35f32;
             let o = eye(spot, false);
             for p in self.players.iter().flatten().filter(|p| p.hp != 0) {
@@ -243,6 +271,9 @@ impl Game {
                 if dist < 1.3 {
                     score = f32::NEG_INFINITY;
                     break;
+                }
+                if own.allied(&p.stats) {
+                    continue;
                 }
                 nearest = nearest.min(dist);
                 if map.trace(o, delta) >= 1. {
@@ -289,6 +320,7 @@ impl Game {
         if self.remaining == 0 {
             if self.results.is_some() {
                 self.results = None;
+                self.score = [0; 2];
                 self.remaining = ROUND;
                 self.map = (self.map + 1) % MAPS.len();
                 for p in self.players.iter_mut().flatten() {
@@ -298,7 +330,7 @@ impl Game {
                 }
                 for id in 0..N {
                     if self.players[id].is_some() {
-                        self.spawn(id)
+                        self.spawn(id, OPENING)
                     }
                 }
             } else {
@@ -322,7 +354,7 @@ impl Game {
             };
             if p.hp == 0 {
                 if self.tick == p.wake {
-                    self.spawn(id)
+                    self.spawn(id, HOME)
                 } else {
                     p.queue.clear();
                     p.steady = 0;
@@ -481,9 +513,12 @@ impl Game {
         let mut victim = NONE;
         let mut head = false;
         let (ping, lag) = (p.stats.ping, p.lag);
+        let team = p.stats.team as usize;
+        let p = self.players[id].as_ref().unwrap();
         for (j, other) in self.players.iter().enumerate() {
             let Some(q) = other else { continue };
-            if j == id || q.hp == 0 {
+            // Rounds pass through teammates, as players do.
+            if j == id || q.hp == 0 || q.stats.allied(&p.stats) {
                 continue;
             }
             let (t, h) = target(o, d, q.pose(ping, lag));
@@ -506,6 +541,9 @@ impl Game {
                 q.wake = self.tick.wrapping_add(RESPAWN);
                 q.stats.deaths += 1;
                 self.players[id].as_mut().unwrap().stats.kills += 1;
+                if team != 0 {
+                    self.score[team - 1] += 1
+                }
                 info |= 2;
             }
         }

@@ -2,7 +2,7 @@
 
 1. Choose a Windows x64 computer on the same network as the players. Double-click **start-server.bat** or **dustline.exe**. Leave its console open. The client, map and assets are embedded. Neither the players nor the host need a runtime, package manager or internet connection for play.
 2. On the host open **http://localhost:8080**. On other computers open the **LAN URL** printed by the console that corresponds to your shared Ethernet or Wi-Fi adapter. Ignore VPN and virtual adapters. Use a desktop browser with WebGL 2, a mouse and a keyboard.
-3. Enter a nickname or use the dice, then choose **Join game**. Click **Resume** if the browser released the mouse. Hold Tab to see the standings. Esc opens the menu. The game continues while the menu is open.
+3. Choose **Free-for-all** or **Teams** and, for a team game, one of the two sides. Enter a nickname or use the dice, then choose **Join game**. Click **Resume** if the browser released the mouse. Hold Tab to see the standings. Esc opens the menu. The game continues while the menu is open.
 4. To shut down use Ctrl+C in the host console. To update the executable stop the running copy first.
 
 ## Network settings
@@ -17,7 +17,9 @@ $env:DUST_SNAPSHOTS = "24"
 
 Use the host adapter's IPv4 address instead of 0.0.0.0 to restrict listening to that interface. Use 127.0.0.1 for local-only tests. The supported snapshot range is 20–32. Simulation stays at 64 Hz.
 
-Rounds alternate between Sirocco and the larger Khamsin. The server starts on Sirocco. Set `$env:DUST_MAP = "Khamsin"` before launch to start on the other map.
+One server runs both rooms at once, each with 16 seats, its own clock and its own map rotation. No setting is needed.
+
+Rounds alternate between Sirocco and the larger Khamsin. The server starts on Sirocco. Set `$env:DUST_MAP = "Khamsin"` before launch to start both rooms on the other map.
 
 ## If a second computer cannot connect
 

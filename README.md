@@ -1,6 +1,6 @@
 # Dustline
 
-An original browser FPS for up to 16 players on a LAN. Every player starts with a rifle, a pistol, a knife and 100 HP. Rounds alternate between two desert towns. Sirocco is compact, with two raised terraces, market alleys, crouch passages and a central courtyard. Khamsin covers about two and a half times the ground, with eight housing blocks around a plaza, four arched gates and long outer streets. A five-minute free-for-all is followed by eight seconds of results, then the next map loads. Eliminated players return after two seconds. Kills decide the match, then fewer deaths. Identical scores share rank.
+An original browser FPS for a LAN, with a free-for-all room and a team room of 16 players each. Every player starts with a rifle, a pistol, a knife and 100 HP. Rounds alternate between two desert towns. Sirocco is compact, with two raised terraces, market alleys, crouch passages and a central courtyard. Khamsin covers about two and a half times the ground, with eight housing blocks around a plaza, four arched gates and long outer streets. A five-minute match is followed by eight seconds of results, then the next map loads. Eliminated players return after two seconds. In the free-for-all, kills decide the match, then fewer deaths. Identical scores share rank. In the team room the Breachers face the Nomads, up to eight a side, and the team with more eliminations wins.
 
 ![Sirocco in the Windows browser test](docs/sirocco.png)
 
@@ -8,7 +8,7 @@ An original browser FPS for up to 16 players on a LAN. Every player starts with 
 
 1. In a packaged copy open **start-server.bat** or run **dustline.exe** in the `release` folder. The standalone executable includes the browser game and assets. A fresh clone has no `release` folder yet. There, open **[start-server.bat](start-server.bat)** in the project root, which builds the release first if it is missing.
 2. Open **http://localhost:8080** on the host. On the other computers use the LAN URL printed for the host's shared network adapter.
-3. Enter a nickname or roll the dice, then click **Join game**. The first player starts the clock. Bring another player for a firefight. The server has no gameplay bots.
+3. Choose **Free-for-all** or **Teams**. For a team game also pick your side, the Breachers or the Nomads. Enter a nickname or roll the dice, then click **Join game**. The first player starts the clock. Bring another player for a firefight. The server has no gameplay bots.
 
 To move the game to another Windows x64 host, copy the release folder. No internet, Node.js, Rust, account or browser plug-in is needed during play. Use Ctrl+C in the console to stop hosting. [Hosting and Windows Firewall instructions](docs/hosting.md) cover private networks, custom ports, snapshot rates and troubleshooting.
 
@@ -23,7 +23,11 @@ To move the game to another Windows x64 host, copy the release folder. No intern
 
 Fire short rifle bursts or crouch for accuracy. The pistol fires once per click, and a click during its cooldown fires as soon as the pistol is ready. The knife moves fastest. Walking is silent with every weapon. Either Ctrl key crouches. Use C when moving forward because browsers reserve Ctrl+W to close the tab. The game asks for confirmation before closing or reloading a match in progress. The Esc menu releases the pointer and clears held inputs while play continues. Settings include sensitivity, vertical field of view, audio, shadow quality, render scale, effects, crosshair color and size, FPS and network telemetry. Preferences are local to the browser origin.
 
-Choose **C2** in the lobby to [inspect the Breacher](docs/breacher.png). Drag to rotate, then try each weapon and movement. In a match you see C2 on the other players. The local camera stays in first person.
+Choose **Fighters** in the lobby to inspect [the Breacher](docs/breacher.png) and [the Nomad](docs/nomad.png). Drag to rotate, then try each weapon and movement. The Breachers use C2 and the Nomads C4. In the free-for-all everyone is a Breacher. The local camera stays in first person.
+
+### Team play
+
+[Each side](docs/teams.png) holds eight players and you decide which one to join. The server never moves anyone to balance the teams. A chevron marks living teammates, also behind walls, and your shots do not hurt them. A round starts from opposite halves of the map. The score of both teams is beside the clock. To change sides, leave the game from the menu and join the other team. That starts your personal score again.
 
 If the browser cannot lock the mouse pointer, hold the right mouse button and drag to aim. Click the left button to fire as usual. Each click also asks for the lock again, so a temporary refusal, such as Chrome's short pause after Esc, ends with the next click. Use `npm run browser --prefix client -- --full --narrow` to test weapon switching and the menu in a narrow second browser with pointer lock disabled.
 
@@ -43,12 +47,12 @@ On Windows the standard build expects Visual Studio C++ Build Tools and a Window
 
 Build once before serving the compiled game. For live client editing launch the built server on port 8080, then run `npm run dev --prefix client` in another terminal and open the Vite URL. The dev proxy forwards /ws and /ws/status. Rebuild and restart after editing Rust or shared JSON. Use the packaged server to serve a LAN match.
 
-### Player model
+### Player models
 
-The client loads the C2 character and its walking and running clips from `client/src/breacher.glb`. [The Blender scene](art/C2.blend) contains the rig and both motion tracks. To repack the three original GLBs under `art/meshy/characters`, use Blender 5.3 from the project root and rebuild the game.
+The client loads two characters with their walking and running clips, C2 from `client/src/breacher.glb` and C4 from `client/src/nomad.glb`. The Blender scenes for [C2](art/C2.blend) and [C4](art/C4.blend) contain the rigs and both motion tracks. To repack the three original GLBs of a character under `art/meshy/characters`, use Blender 5.3 from the project root and rebuild the game. The script names the fingers of the C4 rig and gives it the bind pose of C2, which the weapon grips rely on.
 
 ```sh
-blender --background --factory-startup --python-exit-code 1 --python scripts/meshy_character.py
+blender --background --factory-startup --python-exit-code 1 --python scripts/meshy_character.py -- C4
 ```
 
 ### Weapon models
@@ -73,9 +77,12 @@ npm run load --prefix client
 npm run load --prefix client -- --impaired
 npm run browser --prefix client -- --full
 npm run browser --prefix client -- --full --round
+npm run load --prefix client -- --both
+npm run teams --prefix client
+npm run teams --prefix client -- --round
 ```
 
-The browser test uses installed Chrome with playwright-core. Set BROWSER to msedge for an installed Edge channel. The default browser test uses two isolated browser contexts. The full option adds 14 synthetic connections. The round option waits for final standings and restart. Screenshots are saved in .test. The synthetic input generator is only part of the development tools.
+The browser test uses installed Chrome with playwright-core. Set BROWSER to msedge for an installed Edge channel. The default browser test uses two isolated browser contexts. The full option adds 14 synthetic connections. The round option waits for final standings and restart. The teams test plays the team room in two browsers with 12 synthetic players. The load option `--both` fills both rooms. Screenshots are saved in .test. The synthetic input generator is only part of the development tools.
 
 The load utility accepts CLIENTS (1–16), SECONDS_TO_RUN (default 15, use 311 for a match cycle), DUST_TEST_PORT and DUST_BIN (absolute executable path). DUST_TEST_HOST selects this computer's local adapter IP and enables wildcard binding during that run. DUST_TEST_URL targets an already running isolated test server. Never direct these tests at a match in progress.
 

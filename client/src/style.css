@@ -163,13 +163,16 @@ b {
 #operator h2 {
   font-size: clamp(24px, 4vh, 34px);
 }
+#operator h2 em {
+  font-style: normal;
+}
 #operator h2 span {
   color: var(--gold);
 }
 #turntable {
   display: block;
   width: 100%;
-  height: min(62dvh, 138vw, max(120px, 94dvh - 202px));
+  height: min(62dvh, 138vw, max(120px, 94dvh - 248px));
   touch-action: none;
   cursor: grab;
   background: radial-gradient(ellipse at 50% 39%, #696961, #383c3d 62%, #24282a);
@@ -177,20 +180,21 @@ b {
 #turntable:active {
   cursor: grabbing;
 }
+.who,
 .kit,
 .motion {
   display: flex;
   gap: 4px;
   margin-top: 8px;
 }
-#operator :is(.kit, .motion) button {
+#operator :is(.who, .kit, .motion) button {
   flex: 1;
   background: #2e3031;
   font-size: clamp(13px, 3.2vw, 17px);
   letter-spacing: 0.5px;
   height: 38px;
 }
-#operator .kit button[aria-pressed='true'] {
+#operator :is(.who, .kit) button[aria-pressed='true'] {
   color: #1b1916;
   background: var(--gold);
 }
@@ -256,6 +260,71 @@ h1 {
 form {
   margin-top: clamp(30px, 6.5vh, 80px);
   position: relative;
+}
+.modes,
+.teams {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: clamp(10px, 1.9vh, 20px);
+}
+.modes button,
+.teams button {
+  background: #0e0f0ed4;
+  border: 1px solid #eadbc267;
+  font-size: clamp(15px, 2.1vh, 21px);
+  letter-spacing: 1px;
+  white-space: nowrap;
+}
+.modes button {
+  height: clamp(38px, 5.4vh, 60px);
+}
+.modes small,
+.teams small {
+  color: #d2c9bb;
+  font-size: 0.8em;
+  letter-spacing: 0.5px;
+  font-variant-numeric: tabular-nums;
+}
+.modes button[aria-pressed='true'] {
+  color: var(--gold);
+  border-color: var(--gold);
+  box-shadow: inset 0 -3px var(--gold);
+}
+.teams button {
+  position: relative;
+  display: grid;
+  grid-template: 1fr auto auto 1fr / auto 1fr;
+  column-gap: 12px;
+  justify-items: start;
+  height: clamp(68px, 11.5vh, 124px);
+  padding: 0 10px 0 0;
+  overflow: hidden;
+}
+.teams img {
+  grid-row: 1 / -1;
+  align-self: end;
+  height: clamp(66px, 11.2vh, 121px);
+  aspect-ratio: 1;
+  background: linear-gradient(0deg, color-mix(in srgb, var(--team) 34%, transparent), transparent);
+}
+.teams span {
+  grid-area: 2 / 2;
+  color: var(--team);
+}
+.teams small {
+  grid-area: 3 / 2;
+}
+.teams button:hover:enabled {
+  border-color: var(--team);
+}
+.teams button[aria-pressed='true'] {
+  border-color: var(--team);
+  box-shadow: inset 0 0 0 2px var(--team);
+  background: color-mix(in srgb, var(--team) 16%, #0e0f0e);
+}
+.teams button:disabled {
+  cursor: not-allowed;
 }
 #join label {
   display: block;
@@ -461,6 +530,27 @@ dialog .primary,
   left: 50%;
   transform: translateX(-50%);
 }
+.score {
+  position: absolute;
+  top: 2%;
+  min-width: 52px;
+  padding: 6px 12px;
+  background: #121313c9;
+  border-top: 2px solid var(--team);
+  color: var(--team);
+  font-size: 30px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.score.own {
+  background: color-mix(in srgb, var(--team) 26%, #121313c9);
+}
+#score-1 {
+  right: calc(50% + 56px);
+}
+#score-2 {
+  left: calc(50% + 56px);
+}
 #timer {
   top: 2%;
   font-size: 30px;
@@ -475,7 +565,7 @@ dialog .primary,
 #ammo {
   bottom: 4%;
   font-size: 34px;
-  border-left: 4px solid var(--gold);
+  border-left: 4px solid var(--team, var(--gold));
   display: flex;
   align-items: center;
   gap: 12px;
@@ -515,6 +605,10 @@ small,
 #feed div {
   margin-bottom: 4px;
   font-size: 17px;
+}
+#feed .own {
+  color: var(--gold);
+  box-shadow: inset -3px 0 var(--gold);
 }
 #debug {
   top: 0;
@@ -605,6 +699,13 @@ tr.me {
   color: var(--gold);
   background: #ffac2714;
 }
+tr.side td {
+  color: var(--team);
+  border-bottom: 2px solid var(--team);
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  padding-top: clamp(6px, 1.2vh, 14px);
+}
 @media (max-aspect-ratio: 1/1) {
   #lobby {
     background-position: 70%;
@@ -622,6 +723,21 @@ tr.me {
   }
   .buttons {
     gap: 24px;
+  }
+}
+@media (max-width: 480px) {
+  .modes button,
+  .teams button {
+    font-size: 14px;
+    letter-spacing: 0.3px;
+    gap: 6px;
+  }
+  .teams button {
+    column-gap: 7px;
+    padding: 0;
+  }
+  .teams img {
+    height: 52px;
   }
 }
 @media (max-width: 410px) {

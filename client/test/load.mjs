@@ -4,7 +4,8 @@ import { sleep, url, run } from './harness.mjs'
 import assert from 'node:assert/strict'
 const now = () => performance.now()
 const seconds = +(process.env.SECONDS_TO_RUN || 15),
-  impaired = process.argv.includes('--impaired')
+  impaired = process.argv.includes('--impaired'),
+  both = process.argv.includes('--both')
 const count = Number(process.env.CLIENTS || 16)
 assert(count > 0 && count <= 16)
 const percentile = (a, p) => a.sort((x, y) => x - y)[Math.floor(a.length * p)]
@@ -28,7 +29,8 @@ function pipe(bytesPerSec) {
     if (queue.length === 1) setTimeout(flush, tail - t)
   }
 }
-export async function traffic(n = count) {
+/** Seats clients in the free-for-all, or alternately in both teams. */
+export async function traffic(n = count, teams = false) {
   return Promise.all(
     Array.from(
       { length: n },
@@ -56,7 +58,7 @@ export async function traffic(n = count) {
             results: false,
           }
           ws.binaryType = 'arraybuffer'
-          ws.on('open', () => ws.send(join('Load' + i)))
+          ws.on('open', () => ws.send(join('Load' + i, teams ? 1 + (i % 2) : 0)))
           ws.on('error', reject)
           ws.on('message', (b) =>
             receive(b, (b) => {
@@ -153,7 +155,9 @@ export function drive(clients) {
 }
 if (import.meta.main)
   await run(async () => {
+    // With both rooms full, each client still only sees its own room.
     const clients = await traffic()
+    if (both) clients.push(...(await traffic(count, true)))
     const timer = drive(clients)
     try {
       await sleep(seconds * 1000)
@@ -163,11 +167,11 @@ if (import.meta.main)
         rates = clients.map((c) => ((c.last - c.first) * 1000) / (c.end - c.start))
       const lat = clients.flatMap((c) => c.latency),
         pings = clients.flatMap((c) => c.pings)
-      const avg = (f) => clients.reduce((sum, x) => sum + f(x), 0) / count
+      const avg = (f) => clients.reduce((sum, x) => sum + f(x), 0) / clients.length
       console.log({
         seconds,
         impaired,
-        count,
+        count: clients.length,
         shots: c.shots,
         kills: c.kills,
         simHz: avg((c) => ((c.last - c.first) * 1000) / (c.end - c.start)),

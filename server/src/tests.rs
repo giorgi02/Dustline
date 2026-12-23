@@ -1,8 +1,12 @@
 use crate::{game::*, protocol::*, world::*};
 fn setup() -> Game {
+    seats([0, 0])
+}
+fn seats<const K: usize>(teams: [u8; K]) -> Game {
     let mut g = Game::default();
-    g.join("Alfa".into());
-    g.join("Bravo".into());
+    for (i, team) in teams.into_iter().enumerate() {
+        assert_eq!(g.join(format!("P{i}"), team), Ok(i))
+    }
     g
 }
 fn cmd(seq: u32, flags: u16, weapon: u8) -> Input {
@@ -61,15 +65,17 @@ fn input_format_and_rejection() {
     assert!(input(&b).is_none());
     for raw in [
         b"".as_slice(),
-        b"\x01  ",
-        b"\x01<>",
-        b"\x01\xff",
-        b"\x02F",
-        b"\x0112345678901234567",
+        b"\x01\x00",
+        b"\x01\x00  ",
+        b"\x01\x00<>",
+        b"\x01\x00\xff",
+        b"\x01\x03F",
+        b"\x02\x00F",
+        b"\x01\x0012345678901234567",
     ] {
-        assert!(nickname(raw).is_none())
+        assert!(hello(raw).is_none())
     }
-    assert_eq!(nickname(b"\x01 Vega ").unwrap(), "Vega");
+    assert_eq!(hello(b"\x01\x02 Vega ").unwrap(), (2, "Vega".into()));
 }
 #[test]
 fn state_delta_recovery_and_event() {
@@ -103,7 +109,7 @@ fn state_delta_recovery_and_event() {
 fn seats_and_spawns() {
     let mut g = setup();
     for i in 2..N {
-        assert_eq!(g.join("Test".into()), Some(i))
+        assert_eq!(g.join("Test".into(), 0), Ok(i))
     }
     for (index, map) in MAPS.iter().enumerate() {
         assert!(map.spawns().len() >= N);
@@ -126,10 +132,10 @@ fn seats_and_spawns() {
             }
         }
     }
-    assert!(g.join("Full".into()).is_none());
+    assert_eq!(g.join("Full".into(), 0), Err(2));
     g.leave(2);
     assert_eq!(g.count(), 15);
-    assert_eq!(g.join("Again".into()), Some(2));
+    assert_eq!(g.join("Again".into(), 0), Ok(2));
 }
 #[test]
 fn bounds_movement_stairs_and_air() {
@@ -459,7 +465,7 @@ fn timer_results_ties_and_restart() {
     assert_eq!(g.remaining, 1);
     g.step();
     let frame = Encoder::default().encode(&Frame::new(&g, 6400), 0);
-    assert_eq!(&frame[85..88], &[2, 1, 1]);
+    assert_eq!(&frame[85..93], &[2, 0, 0, 0, 0, 1, 1, 0]);
     assert_eq!(g.remaining, 512);
     g.leave(1);
     assert!(g.results.as_ref().unwrap()[1].is_some());
@@ -480,4 +486,81 @@ fn timer_results_ties_and_restart() {
     g.step();
     assert_eq!(g.map, 0);
     assert!(MAPS[0].spawns().contains(&me(&g).body.p));
+}
+#[test]
+fn teammates_are_spared_and_the_team_scores() {
+    let mut g = seats([1, 1, 2]);
+    place(&mut g, 0, [2., 0., 5.]);
+    place(&mut g, 1, [2., 0., 3.]);
+    place(&mut g, 2, [2., 0., 1.]);
+    drive(&mut g, FIRE, 0, 1);
+    // The round passes the teammate in front and eliminates the opponent behind.
+    assert_eq!(g.events[0].victim, 2);
+    assert_eq!(them(&g).hp, 100);
+    assert_eq!(g.players[2].as_ref().unwrap().hp, 0);
+    assert_eq!(g.score, [1, 0]);
+    // A teammate alone in the line of fire takes nothing from the knife either.
+    g.leave(2);
+    place(&mut g, 1, [2., 0., 3.8]);
+    drive(&mut g, 0, 2, 32);
+    drive(&mut g, FIRE, 2, 1);
+    assert_eq!(them(&g).hp, 100);
+    // Team points outlive the scorer until the next round.
+    g.leave(0);
+    assert_eq!(g.score, [1, 0]);
+    g.remaining = 1;
+    g.step();
+    let frame = Encoder::default().encode(&Frame::new(&g, 6400), 1);
+    assert_eq!(&frame[70..78], &[1, 1, 0, 0, 0, 1, 1, 1]);
+    g.remaining = 1;
+    g.step();
+    assert_eq!(g.score, [0, 0]);
+    // The pose flags carry the team above the stance bits.
+    let frame = Encoder::default().encode(&Frame::new(&g, 6400), 1);
+    assert_eq!(frame[67], 2 | 1 << 2);
+}
+#[test]
+fn teams_hold_eight_each() {
+    let mut g = seats([1; SIDE]);
+    assert_eq!(g.join("Ninth".into(), 1), Err(3));
+    for i in SIDE..N {
+        assert_eq!(g.join("Other".into(), 2), Ok(i))
+    }
+    assert_eq!(g.join("Extra".into(), 2), Err(2));
+    assert_eq!([g.side(1), g.side(2)], [SIDE, SIDE]);
+    g.leave(3);
+    assert_eq!(g.join("Other".into(), 2), Err(3));
+    assert_eq!(g.join("Again".into(), 1), Ok(3));
+}
+#[test]
+fn teams_start_from_opposite_halves() {
+    let mut g = seats([1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2]);
+    for round in 0..40 {
+        for _ in 0..2 {
+            g.remaining = 1;
+            g.step()
+        }
+        for p in g.players.iter().flatten() {
+            let z = p.body.p[2];
+            assert_eq!(p.hp, 100);
+            assert!(if p.stats.team == 1 { z <= 0. } else { z >= 0. });
+        }
+        assert_eq!(g.map, (round + 1) % MAPS.len());
+    }
+    // Opponents holding the home half never see a respawn there or stand close to it.
+    let mut g = seats([1, 2, 2, 2, 2]);
+    for _ in 0..40 {
+        for (id, x) in [(1, -18.), (2, -6.), (3, 6.), (4, 18.)] {
+            place(&mut g, id, [x, 3., -14.])
+        }
+        let p = g.players[0].as_mut().unwrap();
+        p.hp = 0;
+        p.wake = g.tick + 1;
+        g.step();
+        let o = eye(me(&g).body.p, false);
+        for q in g.players.iter().flatten().skip(1) {
+            let delta = sub(eye(q.body.p, false), o);
+            assert!(length(delta) > 10. && MAPS[0].trace(o, delta) < 1.)
+        }
+    }
 }

@@ -11,10 +11,12 @@ export type Pose = {
   ground: boolean
   hp: number
   slot: number
+  team: number
 }
 export type Score = {
   id: number
   rank: number
+  team: number
   kills: number
   deaths: number
   ping: number
@@ -39,8 +41,9 @@ export type Gun = {
   held: boolean
   want: boolean
 }
-export function join(name: string) {
-  return new Uint8Array([1, ...new TextEncoder().encode(name)])
+/** Side 0 joins the free-for-all room, 1 and 2 join a team in the other room. */
+export function join(name: string, side = 0) {
+  return new Uint8Array([1, side, ...new TextEncoder().encode(name)])
 }
 export function input(i: Input) {
   const b = new DataView(new ArrayBuffer(12))
@@ -56,6 +59,7 @@ const decoder = new TextDecoder()
 export class Decoder {
   players: (Pose | undefined)[] = new Array(16)
   scores: Score[] = []
+  teams = [0, 0]
   read(buffer: ArrayBuffer) {
     const d = new DataView(buffer)
     let n = 0
@@ -113,6 +117,7 @@ export class Decoder {
           pitch,
           duck: !!(b & 1),
           ground: !!(b & 2),
+          team: (b >> 2) & 3,
           hp: byte(),
           slot: byte(),
         }
@@ -120,18 +125,22 @@ export class Decoder {
     }
     if (flags & 4) {
       const scores: Score[] = []
-      for (let k = byte(); k > 0; k--) {
+      let k = byte()
+      const teams = [u16(), u16()]
+      for (; k > 0; k--) {
         const id = byte(),
           rank = byte(),
+          team = byte(),
           kills = u16(),
           deaths = u16(),
           ping = u16(),
           len = byte()
         const name = decoder.decode(new Uint8Array(buffer, n, len))
         n += len
-        scores.push({ id, rank, kills, deaths, ping, name })
+        scores.push({ id, rank, team, kills, deaths, ping, name })
       }
       this.scores = scores
+      this.teams = teams
     }
     if (n !== buffer.byteLength) throw Error('Bad state length')
     this.players = players
@@ -156,6 +165,7 @@ export class Decoder {
       recoil,
       players,
       scores: this.scores,
+      teams: this.teams,
     } as const
   }
 }

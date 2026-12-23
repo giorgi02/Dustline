@@ -1,5 +1,6 @@
 import type { Snapshot, Shot, Gun } from './protocol.ts'
 import { R, maps } from './physics.ts'
+import { sides } from './teams.ts'
 export const $ = (id: string) => document.getElementById(id)!
 const icons: Record<string, string> = {
   user: '<circle cx="12" cy="7" r="4"/><path d="M4 21v-2a6 6 0 016-6h4a6 6 0 016 6v2"/>',
@@ -149,7 +150,17 @@ export function hud(s: Snapshot, id: number, g: Gun, tab: boolean) {
     score = s.scores.find((p) => p.id === id)
   const sec = Math.ceil(s.remaining / 64)
   text('timer', time(Math.floor(sec / 60)) + ':' + time(sec % 60))
-  text('stats', 'K ' + (score?.kills || 0) + '   /   D ' + (score?.deaths || 0))
+  // Team 0 means the free-for-all room.
+  const team = me.team
+  for (const n of [1, 2]) {
+    const el = $('score-' + n)
+    el.hidden = !team
+    el.classList.toggle('own', n === team)
+    el.style.setProperty('--team', sides[n].color)
+    text('score-' + n, String(s.teams[n - 1]))
+  }
+  $('hud').style.setProperty('--team', sides[team].color)
+  text('stats', (team ? sides[team].name + '   ·   ' : '') + 'K ' + (score?.kills || 0) + '   /   D ' + (score?.deaths || 0))
   const j = g.slot
   markup('ammo','<small>' + R.weapons[j].name + '</small> ' +
     (j === 2 ? '' : g.ammo[j] + ' <small>/ ' + g.reserve[j] + '</small>'))
@@ -163,15 +174,21 @@ export function hud(s: Snapshot, id: number, g: Gun, tab: boolean) {
   if (!me.hp) text('respawn', 'Respawning in ' + (s.respawn / 64).toFixed(1) + 's')
   $('board').hidden = !s.results && !tab
   if ($('board').hidden) return
-  const winners = s.scores.filter((row) => row.rank === 1)
+  const winners = s.scores.filter((row) => row.rank === 1),
+    [a, b] = s.teams
   text(
     'round',
-    s.results
-      ? winners.length === 1
-        ? winners[0].name + ' wins'
-        : 'Draw · ' + winners.length + ' tied'
-      : 'Scoreboard',
+    !s.results
+      ? 'Scoreboard'
+      : team
+        ? a === b
+          ? 'Draw · ' + a + '–' + b
+          : sides[a > b ? 1 : 2].name + ' win · ' + Math.max(a, b) + '–' + Math.min(a, b)
+        : winners.length === 1
+          ? winners[0].name + ' wins'
+          : 'Draw · ' + winners.length + ' tied',
   )
+  text('rules', team ? 'TEAM DEATHMATCH' : 'FREE-FOR-ALL')
   text('place', maps[s.map].name.toUpperCase())
   text(
     'next',
@@ -181,8 +198,23 @@ export function hud(s: Snapshot, id: number, g: Gun, tab: boolean) {
   renderedScores = s.scores
   const tbody = document.querySelector('tbody')!
   tbody.replaceChildren()
-  for (const p of s.scores) {
+  // Teams are listed one after the other, the leading one first.
+  const order = !team ? [0] : a >= b ? [1, 2] : [2, 1]
+  const rows = order.flatMap((side) => [side, ...s.scores.filter((p) => !side || p.team === side)])
+  for (const p of rows) {
     const tr = document.createElement('tr')
+    if (typeof p === 'number') {
+      if (!p) continue
+      tr.className = 'side'
+      tr.style.setProperty('--team', sides[p].color)
+      for (const value of ['', sides[p].name, s.teams[p - 1], '', '', '']) {
+        const td = document.createElement('td')
+        td.textContent = String(value)
+        tr.append(td)
+      }
+      tbody.append(tr)
+      continue
+    }
     if (p.id === id && (!s.results || me.life !== 0)) tr.className = 'me'
     for (const value of [
       p.rank,
@@ -215,16 +247,20 @@ export function feedback(e: Shot, s: Snapshot, id: number, yaw: number) {
     flash('hurt', 380)
   }
   if (e.info & 2) {
-    const name = (n: number) => s.scores.find((p) => p.id === n)?.name || 'Player'
+    const name = (n: number) => {
+      const player = s.scores.find((p) => p.id === n),
+        el = document.createElement('span')
+      el.textContent = player?.name || 'Player'
+      if (player?.team) el.style.color = sides[player.team].color
+      return el
+    }
     const row = document.createElement('div')
-    row.textContent =
-      name(e.actor) +
-      '  ›  ' +
-      R.weapons[e.weapon].name +
-      (e.info & 1 ? ' ✧' : '') +
-      '  ›  ' +
-      name(e.victim)
-    if (e.actor === id) row.style.color = 'var(--gold)'
+    row.append(
+      name(e.actor),
+      '  ›  ' + R.weapons[e.weapon].name + (e.info & 1 ? ' ✧' : '') + '  ›  ',
+      name(e.victim),
+    )
+    if (e.actor === id) row.className = 'own'
     $('feed').prepend(row)
     if ($('feed').childElementCount > 5) $('feed').lastChild!.remove()
     setTimeout(() => row.remove(), 4300)

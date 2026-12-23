@@ -1,7 +1,6 @@
 import * as T from 'three'
 import { clone } from 'three/examples/jsm/utils/SkeletonUtils.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
-import url from './breacher.glb?url'
 import { R } from './physics.ts'
 
 const V = T.Vector3,
@@ -14,7 +13,7 @@ const rot = (o: T.Object3D) => o.getWorldQuaternion(new Q())
 const localRotation = (o: T.Object3D, q: T.Quaternion) => rot(o.parent!).invert().multiply(q)
 function bone(o: T.Object3D, name: string) {
   const node = o.getObjectByName('mixamorig' + name)
-  if (!node) throw new Error('Missing C2 joint ' + name)
+  if (!node) throw new Error('Missing joint ' + name)
   return node
 }
 
@@ -54,13 +53,18 @@ function limb(
   c.quaternion.copy(localRotation(c, end))
 }
 
-let source: T.Group, clips: T.AnimationClip[], scale: number
 type Pose = Map<string, T.Quaternion>
-const grips: Pose[] = []
-const mounts: T.Matrix4[] = []
-const stances: Pose[] = []
+/** A loaded model with the poses solved for its proportions. All its players share this. */
+export type Character = {
+  source: T.Group
+  clips: T.AnimationClip[]
+  scale: number
+  grips: Pose[]
+  mounts: T.Matrix4[]
+  stances: Pose[]
+}
 const jointNames = (o: T.Object3D) => o.name.replace('mixamorig', '')
-function pose(slot: number) {
+function pose({ source, grips, mounts }: Character, slot: number) {
   const rig = clone(source),
     chest = bone(rig, 'Spine2'),
     head = bone(rig, 'Head')
@@ -93,6 +97,10 @@ function pose(slot: number) {
       .setFromAxisAngle(forward, roll)
       .multiply(new Q().setFromAxisAngle(up, (s * Math.PI) / 2))
     const neutralHand = bone(source, side + 'Hand')
+    // The targets suit the hands of C2. A shorter palm moves its wrist closer to the grip.
+    const palm = pos(bone(source, side + 'HandMiddle1')).sub(pos(neutralHand))
+    const missing = (s > 0 ? 0.139 : 0.157) - palm.length()
+    if (missing > 0.005) target.addScaledVector(palm.normalize().applyQuaternion(turn), missing)
     limb(
       bone(rig, side + 'Arm'),
       bone(rig, side + 'ForeArm'),
@@ -120,7 +128,7 @@ function pose(slot: number) {
   grips.push(pose)
 }
 
-function stance(crouch: boolean) {
+function stance({ source, stances }: Character, crouch: boolean) {
   const rig = clone(source),
     pose: Pose = new Map()
   for (const side of ['Left', 'Right']) {
@@ -137,32 +145,36 @@ function stance(crouch: boolean) {
   stances.push(pose)
 }
 
-export async function loadCharacter() {
+export async function loadCharacter(url: string): Promise<Character> {
   const asset = await new GLTFLoader().loadAsync(url)
-  source = asset.scene
+  const source = asset.scene
   const body = source.getObjectByProperty('isSkinnedMesh', true) as T.SkinnedMesh
   const texture = (body.material as T.MeshStandardMaterial).map
-  if (!texture) throw new Error('Missing C2 texture')
+  if (!texture) throw new Error('Missing texture in ' + url)
   body.material = new T.MeshPhongMaterial({ map: texture, shininess: 18, specular: 0x26262a })
   body.geometry.computeBoundingBox()
-  scale = R.height / body.geometry.boundingBox!.getSize(new V()).y
+  // Models arrive in different units. Everyone stands as tall as the server's hull.
+  const tall = body.geometry.boundingBox!.getSize(new V()).y,
+    scale = R.height / tall
   // Conservative local bounds for all stances. Avoid skinning 12k vertices
   // on the CPU to compute bounds for each clone on first sight.
-  body.boundingSphere = new T.Sphere(new V(0, 0.47, 0), 0.78)
+  body.boundingSphere = new T.Sphere(new V(0, tall * 0.5, 0), tall * 0.82)
   source.scale.setScalar(scale)
   source.rotation.y = Math.PI
   source.updateMatrixWorld(true)
   // Rotation clips only affect the legs. The server supplies player translation and aim.
-  clips = ['Walking', 'Running'].map((name) => {
+  const clips = ['Walking', 'Running'].map((name) => {
     const clip = T.AnimationClip.findByName(asset.animations, name)
-    if (!clip) throw new Error('Missing C2 clip ' + name)
+    if (!clip) throw new Error('Missing clip ' + name + ' in ' + url)
     const tracks = clip.tracks.filter((t) => /(Leg|Foot|ToeBase)\.quaternion$/.test(t.name))
-    if (tracks.length < 6) throw new Error('Incomplete C2 ' + name)
+    if (tracks.length < 6) throw new Error('Incomplete clip ' + name + ' in ' + url)
     return new T.AnimationClip(name, clip.duration, tracks)
   })
-  for (let slot = 0; slot < 3; slot++) pose(slot)
-  stance(true)
-  stance(false)
+  const character: Character = { source, clips, scale, grips: [], mounts: [], stances: [] }
+  for (let slot = 0; slot < 3; slot++) pose(character, slot)
+  stance(character, true)
+  stance(character, false)
+  return character
 }
 
 const shadowGeometry = new T.CircleGeometry(0.48, 32)
@@ -180,7 +192,7 @@ const shadowMaterial = new T.MeshBasicMaterial({
   depthWrite: false,
   transparent: true,
 })
-export function operator(weapons: T.Mesh[]) {
+export function operator({ source, clips, scale, grips, mounts, stances }: Character, weapons: T.Mesh[]) {
   const root = new T.Group(),
     rig = clone(source)
   const hips = bone(rig, 'Hips'),

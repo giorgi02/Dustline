@@ -1,0 +1,16 @@
+/** Sides a player can join, by the index sent on the wire. Side 0 is the free-for-all room. */
+export const sides = [
+  { name: 'Free-for-all', color: '#ffac27' },
+  { name: 'Breachers', color: '#ffac27' },
+  { name: 'Nomads', color: '#35d3cf' },
+]
+/** Seats in one room and in one team. */
+export const seats = 16,
+  half = seats / 2
+/** Character models in loading order. */
+export const characters = [
+  { code: 'C2', name: 'Breacher' },
+  { code: 'C4', name: 'Nomad' },
+]
+/** The free-for-all uses the first character for everyone. */
+export const characterOf = (team: number) => (team === 2 ? 1 : 0)

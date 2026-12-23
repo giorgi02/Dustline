@@ -1,0 +1,13 @@
+{
+  "reference": "C4.png",
+  "geometry": "meshy-t2.5",
+  "texture_requested": "meshy-n1",
+  "character": "01a2a2a8-86bf-7475-9eb7-776c07438cc3",
+  "rig_check": "01a2a2a9-4cd9-7335-861e-63cf79e569ec",
+  "rig": "01a2a2a9-7863-729d-b160-94311f5a25c4",
+  "skeleton": "mixamo",
+  "clips": [
+    "Walking",
+    "Running"
+  ]
+}

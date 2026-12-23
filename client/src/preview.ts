@@ -1,13 +1,14 @@
 import * as T from 'three'
 import { soldier } from './models.ts'
-import { $ } from './ui.ts'
+import { $, text } from './ui.ts'
+import { characters } from './teams.ts'
 
 // Render the actual remote player, using its gameplay poses and shared textures.
 export function setupPreview() {
   const open = $('open-operator') as HTMLButtonElement,
     dialog = $('operator') as HTMLDialogElement
   const canvas = $('turntable') as HTMLCanvasElement
-  let renderer: T.WebGLRenderer, player: ReturnType<typeof soldier>
+  let renderer: T.WebGLRenderer, players: ReturnType<typeof soldier>[]
   const scene = new T.Scene(),
     cam = new T.PerspectiveCamera(28, 1, 0.05, 10)
   const key = new T.DirectionalLight(0xfff2dc, 2.9),
@@ -15,7 +16,8 @@ export function setupPreview() {
   key.position.set(2, 3, 4)
   rim.position.set(-2, 2, -3)
   scene.add(key, rim, new T.HemisphereLight(0xeaf4ff, 0xe9d5c0, 1.8))
-  let weapon = 0,
+  let who = 0,
+    weapon = 0,
     mode = 0,
     yaw = Math.PI + 0.68,
     last = 0,
@@ -30,6 +32,13 @@ export function setupPreview() {
       }
     })
   }
+  function choose(i: number) {
+    who = i
+    text('operator-code', characters[i].code)
+    text('operator-name', characters[i].name)
+    players?.forEach((p, k) => (p.root.visible = k === i))
+  }
+  choices('.who', choose)
   choices('.kit', (i) => (weapon = i))
   choices('.motion', (i) => (mode = i))
   canvas.onpointerdown = (e) => canvas.setPointerCapture(e.pointerId)
@@ -56,8 +65,8 @@ export function setupPreview() {
       const width = Math.max(0.7, reach * Math.abs(Math.sin(yaw)) + 0.2)
       cam.position.set(0, 1.16, Math.max(4.24, (width * 3.85) / cam.aspect))
       cam.lookAt(0, 0.93, 0)
-      player.root.rotation.y = yaw
-      player.update(dt, [0, 1.55, 5.15, 0][mode], weapon, -0.18, mode === 3, true)
+      players[who].root.rotation.y = yaw
+      players[who].update(dt, [0, 1.55, 5.15, 0][mode], weapon, -0.18, mode === 3, true)
       renderer.render(scene, cam)
     }
     frame = requestAnimationFrame(draw)
@@ -68,8 +77,9 @@ export function setupPreview() {
     if (!renderer) {
       renderer = new T.WebGLRenderer({ canvas, alpha: true, antialias: true })
       renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
-      player = soldier()
-      scene.add(player.root)
+      players = characters.map((_, i) => soldier(i))
+      scene.add(...players.map((p) => p.root))
+      choose(who)
     }
     dialog.showModal()
     last = performance.now()
