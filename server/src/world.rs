@@ -20,6 +20,15 @@ pub struct Rules {
     pub switch: u8,
     pub headshot: f32,
     pub weapons: [Weapon; 3],
+    pub slash: Slash,
+}
+/// The knife's second attack. It sweeps `arc` radians to each side of the aim.
+#[derive(Deserialize)]
+pub struct Slash {
+    pub damage: f32,
+    pub interval: u8,
+    pub range: f32,
+    pub arc: f32,
 }
 #[derive(Deserialize)]
 pub struct Weapon {
@@ -51,6 +60,7 @@ pub static MAPS: LazyLock<[Map; 2]> = LazyLock::new(|| {
 });
 pub const FIRE: u16 = 128;
 pub const RELOAD: u16 = 256;
+pub const SLASH: u16 = 512;
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Input {
     pub seq: u32,

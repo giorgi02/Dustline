@@ -17,11 +17,12 @@ To move the game to another Windows x64 host, copy the release folder. No intern
 | Move, strafe, aim, fire | W A S D, mouse, left mouse button |
 | Jump or maintain hops | Space |
 | Crouch, walk | Hold Ctrl or C, hold Shift |
+| Knife stab, knife slash | Left mouse button, right mouse button |
 | Reload | R |
 | AR-30, K-12, Talon | 1, 2, 3 or wheel |
 | Standings, game menu | Hold Tab, Esc |
 
-Fire short rifle bursts or crouch for accuracy. The pistol fires once per click, and a click during its cooldown fires as soon as the pistol is ready. The knife moves fastest. Walking is silent with every weapon. Either Ctrl key crouches. Use C when moving forward because browsers reserve Ctrl+W to close the tab. The game asks for confirmation before closing or reloading a match in progress. The Esc menu releases the pointer and clears held inputs while play continues. Settings include sensitivity, vertical field of view, audio, shadow quality, render scale, effects, crosshair color and size, FPS and network telemetry. Preferences are local to the browser origin.
+Fire short rifle bursts or crouch for accuracy. The pistol fires once per click, and a click during its cooldown fires as soon as the pistol is ready. The knife moves fastest. Its stab is quicker, reaches further and does 55 damage. Its slash does 40 but also hits an opponent beside the crosshair. Walking is silent with every weapon. Either Ctrl key crouches. Use C when moving forward because browsers reserve Ctrl+W to close the tab. The game asks for confirmation before closing or reloading a match in progress. The Esc menu releases the pointer and clears held inputs while play continues. Settings include sensitivity, vertical field of view, audio, shadow quality, render scale, effects, crosshair color and size, FPS and network telemetry. Preferences are local to the browser origin.
 
 Choose **Fighters** in the lobby to inspect [the Breacher](docs/breacher.png) and [the Nomad](docs/nomad.png). Drag to rotate, then try each weapon and movement. The Breachers use C2 and the Nomads C4. In the free-for-all every player gets one of the two at random, drawn again at each spawn. The local camera stays in first person.
 
@@ -29,7 +30,7 @@ Choose **Fighters** in the lobby to inspect [the Breacher](docs/breacher.png) an
 
 [Each side](docs/teams.png) holds eight players and you decide which one to join. The server never moves anyone to balance the teams. A chevron marks living teammates, also behind walls, and your shots do not hurt them. A round starts from opposite halves of the map. The score of both teams is beside the clock. To change sides, leave the game from the menu and join the other team. That starts your personal score again.
 
-If the browser cannot lock the mouse pointer, hold the right mouse button and drag to aim. Click the left button to fire as usual. Each click also asks for the lock again, so a temporary refusal, such as Chrome's short pause after Esc, ends with the next click. Use `npm run browser --prefix client -- --full --narrow` to test weapon switching and the menu in a narrow second browser with pointer lock disabled.
+If the browser cannot lock the mouse pointer, hold the right mouse button and drag to aim. Click the left button to fire as usual. The knife slash needs the pointer lock, because the right button turns the view here. Each click also asks for the lock again, so a temporary refusal, such as Chrome's short pause after Esc, ends with the next click. Use `npm run browser --prefix client -- --full --narrow` to test weapon switching and the menu in a narrow second browser with pointer lock disabled.
 
 ## Build from source
 

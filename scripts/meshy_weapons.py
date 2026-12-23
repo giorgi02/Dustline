@@ -95,8 +95,9 @@ def load(code, name, grip, scale, width):
 
 def main():
     rig.setup()
-    for i in range(3):
+    for i in range(2):
         rig.gloves(i, desert=True)
+    rig.knife_glove()
     bpy.context.view_layer.update()
     groups = list(bpy.context.scene.collection.children)
     palette = rig.material('Gloves', 'ffffff', 0)
@@ -109,12 +110,14 @@ def main():
     sets = [
         load('A3','AR30',(.212,-.009,.078),1.015,1.78),
         load('P3','K12',(.277,0,.157),.34,.366),
-        load('K3','Talon',(.26,.001,.013),.523,.925),
+        load('K3','Talon',(.26,.001,.013),.38,.67),
     ] if not DESERT else [
         load('A1','AR30',(.166,-.004,.076),1.055,1.23),
         load('P1','K12',(.270,0,.158),.332,.387),
-        load('K1','Talon',(.206,0,.008),.52,.595),
+        load('K1','Talon',(.206,0,.008),.38,.435),
     ]
+    arm = hands.pop()
+    sets[2].append(arm)
     bpy.ops.object.select_all(action='DESELECT')
     for hand, pieces in zip(hands, sets):
         for obj in [hand, *pieces]:
@@ -128,8 +131,9 @@ def main():
     for hand, pieces, offset in zip(hands, sets, [(0,-.17,.31),(0,-.09,-.045),(0,-.11,-.34)]):
         for obj in [hand, *pieces]:
             obj.location = offset
-        hand.hide_set(True)
-        hand.hide_render = True
+    for obj in [*hands, arm]:
+        obj.hide_set(True)
+        obj.hide_render = True
     for area in bpy.context.screen.areas:
         if area.type == 'VIEW_3D':
             view = area.spaces.active

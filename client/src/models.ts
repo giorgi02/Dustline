@@ -45,6 +45,8 @@ export async function loadArmory() {
   }
 }
 
+/** Where the Blender script puts the wrist of the knife hand. */
+const wrist = new T.Vector3(0.033, -0.007, 0.066)
 export function hands(slot: number) {
   const name = slots[slot],
     root = new T.Group()
@@ -54,7 +56,12 @@ export function hands(slot: number) {
   root.add(new T.Mesh(geometry(name), finish), new T.Mesh(geometry(name + '_Hands'), fabric))
   if (magazine) root.add(magazine)
   if (slide) root.add(slide)
-  return { root, magazine, slide }
+  const arm = slot === 2 ? new T.Mesh(geometry('Talon_Arm'), fabric) : null
+  if (arm) {
+    arm.position.copy(wrist)
+    root.add(arm)
+  }
+  return { root, magazine, slide, arm }
 }
 /** In the order of the list in teams.ts. */
 let loaded: Character[] = []

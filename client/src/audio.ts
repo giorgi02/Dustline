@@ -6,7 +6,7 @@ export class Sound {
   master?: GainNode
   private selfSteps?: GainNode
   private steps: AudioBuffer[] = []
-  // Takes of the attack sound for each weapon slot.
+  // Takes of the attack sound for each weapon slot, then for the knife's slash.
   private shots: AudioBuffer[][] = []
   // The last step take of each player, then the last attack take of each player.
   private previous = new Int8Array(32).fill(-1)
@@ -32,7 +32,8 @@ export class Sound {
     this.shots = [
       takes(4, () => shot(c.sampleRate, false)),
       takes(4, () => shot(c.sampleRate, true)),
-      takes(3, () => swing(c.sampleRate)),
+      takes(3, () => swing(c.sampleRate, false)),
+      takes(3, () => swing(c.sampleRate, true)),
     ]
     this.steps = takes(8, () => footstep(c.sampleRate))
     // The other cues, by number: short transients with a filtered noise tail and pitch sweep.

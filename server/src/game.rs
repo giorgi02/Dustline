@@ -10,8 +10,8 @@ pub const BREAK: u32 = 8 * 64;
 pub const RESPAWN: u32 = 2 * 64;
 /// Backlog score at which the server retires surplus commands, 16 ticks if it never empties.
 const TRIM: u8 = 16;
-/// Taps that survive when their command is retired: jump, fire and reload.
-const TAPS: u16 = 16 | FIRE | RELOAD;
+/// Taps that survive when their command is retired: jump, fire, reload and slash.
+const TAPS: u16 = 16 | FIRE | RELOAD | SLASH;
 /// Spawn score of a team's own half. Nearby opponents outweigh it during a round, never at its start.
 const HOME: f32 = 8.;
 const OPENING: f32 = 1000.;
@@ -43,6 +43,10 @@ pub struct Guns {
     pub recoil: f32,
     pub held: bool,
     pub want: bool,
+}
+/// The knife stabs with the primary button, which wins, and slashes with the secondary one.
+fn slashes(slot: u8, cmd: Input) -> bool {
+    slot == 2 && cmd.flags & (FIRE | SLASH) == SLASH
 }
 impl Guns {
     fn fresh() -> Self {
@@ -82,7 +86,8 @@ impl Guns {
         if self.delay > 0 {
             return 0;
         }
-        let attack = if i == 1 { self.want } else { down };
+        let slash = slashes(self.slot, cmd);
+        let attack = if i == 1 { self.want } else { down || slash };
         self.want = false;
         if i != 2
             && (cmd.flags & RELOAD != 0 || self.ammo[i] == 0)
@@ -96,7 +101,7 @@ impl Guns {
             if i != 2 {
                 self.ammo[i] -= 1
             }
-            self.delay = w.interval;
+            self.delay = if slash { R.slash.interval } else { w.interval };
             return 1;
         }
         0
@@ -412,7 +417,11 @@ impl Game {
                 } else {
                     p.idle = p.idle.saturating_add(1);
                     Input {
-                        flags: if p.idle <= 3 { p.input.flags & FIRE } else { 0 },
+                        flags: if p.idle <= 3 {
+                            p.input.flags & (FIRE | SLASH)
+                        } else {
+                            0
+                        },
                         weapon: p.guns.slot,
                         ..p.input
                     }
@@ -524,34 +533,56 @@ impl Game {
         // Recoil at the pitch limit must not carry the shot over the vertical.
         let aim = cmd.pitch + p.guns.recoil + random(&mut self.seed) * spread;
         let (v, u) = aim.min(FRAC_PI_2 - 0.001).sin_cos();
-        let d = [-s * u, v, -c * u];
+        let slash = slashes(slot, cmd);
+        let (damage, range) = if slash {
+            (R.slash.damage, R.slash.range)
+        } else {
+            (w.damage, w.range)
+        };
         p.guns.recoil = (p.guns.recoil + w.kick * if body.duck { 0.76 } else { 1. }).min(0.078);
-        let mut dist = MAPS[self.map].trace(o, d).min(w.range);
+        let map = &MAPS[self.map];
+        let mut d = [-s * u, v, -c * u];
+        let mut dist = map.trace(o, d).min(range);
         let mut victim = NONE;
         let mut head = false;
         let ping = p.stats.ping;
         let team = p.stats.team as usize;
         let p = self.players[id].as_ref().unwrap();
-        for (j, other) in self.players.iter().enumerate() {
-            let Some(q) = other else { continue };
-            // Rounds pass through teammates, as players do.
-            if j == id || q.hp == 0 || q.stats.allied(&p.stats) {
-                continue;
+        // A slash cuts whoever is nearest to the aim. It tests rays across its arc from the centre out.
+        let sweep: &[f32] = if slash {
+            &[0., -0.5, 0.5, -1., 1.]
+        } else {
+            &[0.]
+        };
+        for side in sweep {
+            let (s, c) = (side * R.slash.arc).sin_cos();
+            let ray = [d[0] * c + d[2] * s, d[1], d[2] * c - d[0] * s];
+            let mut reach = map.trace(o, ray).min(range);
+            for (j, other) in self.players.iter().enumerate() {
+                let Some(q) = other else { continue };
+                // Rounds pass through teammates, as players do.
+                if j == id || q.hp == 0 || q.stats.allied(&p.stats) {
+                    continue;
+                }
+                let (t, h) = target(o, ray, q.pose(ping, lag));
+                if t < reach {
+                    reach = t;
+                    head = h;
+                    victim = j as u8
+                }
             }
-            let (t, h) = target(o, d, q.pose(ping, lag));
-            if t < dist {
-                dist = t;
-                head = h;
-                victim = j as u8
+            if victim != NONE {
+                (d, dist) = (ray, reach);
+                break;
             }
         }
-        let mut info = head as u8;
+        let mut info = head as u8 | (slash as u8) << 2;
         if victim != NONE {
             let q = self.players[victim as usize].as_mut().unwrap();
             let damage = if head && slot != 2 {
-                w.damage * R.headshot
+                damage * R.headshot
             } else {
-                w.damage
+                damage
             };
             q.hp = q.hp.saturating_sub(damage.round() as u8);
             if q.hp == 0 {

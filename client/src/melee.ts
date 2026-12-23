@@ -1,0 +1,74 @@
+/** Milliseconds, then an offset X, Y, Z in metres and a pitch, yaw and roll in radians. */
+type Key = [number, number, number, number, number, number, number]
+type Track = Key[]
+
+/** The knife at rest: low on the right, the point towards the crosshair, the edge turned slightly in. */
+const rest = [0.158, -0.128, -0.37, 0.4, 0.36, -0.3]
+const at = (time: number): Key => [time, ...rest] as unknown as Key
+
+// The server resolves a strike on the tick of the click, so both attacks wind up for only a few
+// frames, land fast and spend most of their cooldown on the way back.
+/** Drive the point into the crosshair, hold it there for a moment, then yank it out. */
+export const stab: Track = [
+  at(0),
+  [34, 0.178, -0.125, -0.315, 0.27, 0.24, -0.42],
+  [96, 0.045, -0.108, -0.545, 0.3, 0.15, -0.5],
+  [146, 0.041, -0.105, -0.558, 0.29, 0.14, -0.54],
+  [250, 0.142, -0.158, -0.4, 0.3, 0.26, -0.36],
+  at(400),
+]
+/** Raise the blade on the right, sweep the edge down across the view, follow through and return from below. */
+export const slash: Track = [
+  at(0),
+  [58, 0.212, -0.085, -0.385, 0.95, -0.28, -0.95],
+  [112, 0.07, -0.112, -0.465, 0.62, 0.45, -1.2],
+  [162, -0.12, -0.15, -0.42, 0.24, 1.12, -1.3],
+  [222, -0.185, -0.185, -0.375, 0.1, 1.38, -1.2],
+  [340, 0.045, -0.235, -0.345, 0.25, 0.82, -0.68],
+  at(465),
+]
+
+/**
+ * Reads a track at a time in milliseconds. The cubic passes through every key without
+ * overshooting it, so speed carries through a strike and a turning point eases.
+ */
+export function sample(track: Track, time: number) {
+  const last = track.length - 1
+  const slope = (i: number, k: number) => (track[i + 1][k] - track[i][k]) / (track[i + 1][0] - track[i][0])
+  const tangent = (i: number, k: number) => {
+    if (i === 0 || i === last) return 0
+    const a = slope(i - 1, k),
+      b = slope(i, k)
+    return a * b <= 0 ? 0 : (2 * a * b) / (a + b)
+  }
+  const t = Math.min(track[last][0], Math.max(0, time))
+  let i = 0
+  while (i < last - 1 && t >= track[i + 1][0]) i++
+  const span = track[i + 1][0] - track[i][0],
+    u = (t - track[i][0]) / span,
+    v = 1 - u
+  return rest.map(
+    (_, n) =>
+      track[i][n + 1] * (1 + 2 * u) * v * v +
+      tangent(i, n + 1) * span * u * v * v +
+      track[i + 1][n + 1] * u * u * (3 - 2 * u) -
+      tangent(i + 1, n + 1) * span * u * u * v,
+  )
+}
+
+/** Poses of a remote player's strike: rest, drawn back, thrust, raised to the right, cut to the left. */
+const [idle, back, thrust, open, cut] = [0, 1, 2, 3, 4]
+const strikes = {
+  stab: [[0, idle], [60, back], [135, thrust], [185, thrust], [400, idle]],
+  slash: [[0, idle], [80, open], [200, cut], [250, cut], [465, idle]],
+}
+/** The two poses to mix at this time and the share of the second, or nothing once the strike is over. */
+export function strikePose(slashing: boolean, time: number) {
+  const keys = slashing ? strikes.slash : strikes.stab
+  const i = keys.findIndex(([t]) => time < t)
+  if (i < 1) return
+  const [t0, from] = keys[i - 1],
+    [t1, to] = keys[i]
+  const u = (time - t0) / (t1 - t0)
+  return { from, to, mix: u * u * (3 - 2 * u) }
+}

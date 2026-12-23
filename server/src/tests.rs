@@ -61,7 +61,9 @@ fn input_format_and_rejection() {
     b[10] = 100;
     assert!(input(&b).is_none());
     b[10] = 0;
-    b[6] = 8;
+    b[6] = 3;
+    assert_eq!(input(&b).unwrap().flags, 129 | RELOAD | SLASH);
+    b[6] = 4;
     assert!(input(&b).is_none());
     for raw in [
         b"".as_slice(),
@@ -301,6 +303,46 @@ fn body_occlusion_and_melee_range() {
     drive(&mut g, 0, 2, 27);
     drive(&mut g, FIRE, 2, 1);
     assert_eq!(them(&g).hp, 45);
+}
+#[test]
+fn knife_stabs_with_one_button_and_slashes_with_the_other() {
+    let mut g = setup();
+    let ready = |g: &mut Game, p: V| {
+        place(g, 0, [2., 0., 5.]);
+        place(g, 1, p);
+        drive(g, 0, 2, 32);
+    };
+    // A target beside the aim is out of the stab's line but inside the sweep of the slash.
+    let beside = [2.62, 0., 3.7];
+    ready(&mut g, beside);
+    drive(&mut g, FIRE, 2, 1);
+    assert_eq!((g.events[0].victim, g.events[0].info), (NONE, 0));
+    assert_eq!(me(&g).guns.delay, R.weapons[2].interval);
+    ready(&mut g, beside);
+    drive(&mut g, SLASH, 2, 1);
+    assert_eq!((g.events[0].victim, g.events[0].info & 4), (1, 4));
+    assert_eq!(them(&g).hp, 60);
+    assert_eq!(me(&g).guns.delay, R.slash.interval);
+    // Held, it repeats when its own cooldown ends.
+    drive(&mut g, SLASH, 2, R.slash.interval as u32 - 1);
+    assert_eq!(them(&g).hp, 60);
+    drive(&mut g, SLASH, 2, 1);
+    assert_eq!(them(&g).hp, 20);
+    // The stab reaches further, and wins when both buttons are down.
+    let far = [2., 0., 2.7];
+    ready(&mut g, far);
+    drive(&mut g, SLASH, 2, 1);
+    assert_eq!(them(&g).hp, 100);
+    ready(&mut g, far);
+    drive(&mut g, FIRE | SLASH, 2, 1);
+    assert_eq!((them(&g).hp, g.events[0].info & 4), (45, 0));
+    // The sweep does not reach behind the player, and the guns ignore the button.
+    ready(&mut g, [2., 0., 6.2]);
+    drive(&mut g, SLASH, 2, 1);
+    assert_eq!(them(&g).hp, 100);
+    drive(&mut g, 0, 0, 60);
+    drive(&mut g, SLASH, 0, 10);
+    assert_eq!(me(&g).guns.ammo[0], 30);
 }
 #[test]
 fn rewind_uses_full_rtt_and_bounded_history() {

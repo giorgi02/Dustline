@@ -4,6 +4,7 @@ import WebSocket from 'ws'
 import { once } from 'node:events'
 import { Decoder, join, input, scale } from '../src/protocol.ts'
 import { step, speed, predict, clear, setMap, maps, R } from '../src/physics.ts'
+import { sample, slash, stab, strikePose } from '../src/melee.ts'
 import { run, sleep, url, base } from './harness.mjs'
 import { traffic } from './load.mjs'
 const cmd = (flags = 0) => ({ flags, seq: 1, weapon: 0, yaw: 0, pitch: 0 })
@@ -115,6 +116,27 @@ test('prediction mirrors fire interval and magazine', () => {
     if (predict(a, gun, { ...cmd(i % 10 < 4 ? 128 : 0), weapon: 1 }) === 1) shots.push(i)
   assert.deepEqual(shots, [0, 12, 24, 36, 48])
   for (let i = 0; i < 40; i++) assert.equal(predict(a, gun, { ...cmd(128), weapon: 1 }), i === 10 ? 1 : 0)
+  // The knife stabs with the primary button and slashes with the secondary one, each at its own pace.
+  for (let i = 0; i < 30; i++) predict(a, gun, { ...cmd(), weapon: 2 })
+  for (const [flags, pace] of [[128, R.weapons[2].interval], [512, R.slash.interval], [640, R.weapons[2].interval]]) {
+    assert.equal(predict(a, gun, { ...cmd(flags), weapon: 2 }), 1)
+    assert.equal(gun.delay, pace)
+    for (let i = 0; i < pace; i++) predict(a, gun, { ...cmd(), weapon: 2 })
+  }
+})
+test('knife animations start and end at rest, stay continuous and fit their cooldown', () => {
+  for (const [track, slashing, ticks] of [[stab, false, R.weapons[2].interval], [slash, true, R.slash.interval]]) {
+    const end = (ticks * 1000) / R.hz
+    assert(track.at(-1)[0] <= end && !strikePose(slashing, end))
+    assert.deepEqual(sample(track, 0), sample(track, end))
+    for (const [time, ...pose] of track)
+      sample(track, time).forEach((v, i) => assert(Math.abs(v - pose[i]) < 1e-9))
+    for (let t = 1; t <= end; t++) {
+      const [a, b] = [sample(track, t - 1), sample(track, t)]
+      // No jump larger than 1.5 cm or 0.06 rad in a millisecond.
+      a.forEach((v, i) => assert(Math.abs(v - b[i]) < (i < 3 ? 0.015 : 0.06), t + ' ' + i))
+    }
+  }
 })
 test(
   'Rust server and TS client agree on movement, capacity, malformed inputs and disconnects',

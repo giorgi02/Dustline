@@ -95,9 +95,12 @@ export function shot(rate: number, pistol: boolean) {
   return level(filter(out, rate, 'low', 6500), pistol ? 0.55 : 0.6, rate)
 }
 
-/** Air over the blade: noise that swells and brightens towards the middle of the cut. */
-export function swing(rate: number) {
-  const out = new Float32Array(Math.floor(0.2 * rate)),
+/**
+ * Air over the blade: noise that swells and brightens towards the middle of the strike.
+ * A slash moves more air for longer than a stab.
+ */
+export function swing(rate: number, slash: boolean) {
+  const out = new Float32Array(Math.floor((slash ? 0.27 : 0.17) * rate)),
     middle = rand(0.38, 0.48)
   let low = 0
   for (let i = 0; i < out.length; i++) {

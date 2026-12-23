@@ -29,7 +29,7 @@ pub fn input(b: &[u8]) -> Option<Input> {
     let flags = u16::from_le_bytes([b[5], b[6]]);
     let yaw = i16::from_le_bytes([b[7], b[8]]);
     let pitch = i16::from_le_bytes([b[9], b[10]]);
-    if flags > 511 || yaw == i16::MIN || pitch.unsigned_abs() > 16200 || b[11] > 2 {
+    if flags > 1023 || yaw == i16::MIN || pitch.unsigned_abs() > 16200 || b[11] > 2 {
         return None;
     }
     Some(Input {

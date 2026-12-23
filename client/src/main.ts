@@ -10,7 +10,7 @@ import {
   type Snapshot,
   type Vec,
 } from './protocol.ts'
-import { predict, setMap, maps, R } from './physics.ts'
+import { predict, slashes, setMap, maps, R } from './physics.ts'
 import { View } from './render.ts'
 import { loadArmory, loadCharacters } from './models.ts'
 import { half, seats, sides } from './teams.ts'
@@ -261,6 +261,11 @@ window.addEventListener('mousemove', (e) => {
   pitch = Math.max(-16200 / scale, Math.min(16200 / scale, pitch - e.movementY * k))
 })
 window.addEventListener('mousedown', (e) => {
+  // Without pointer lock the right button turns the view instead.
+  if (e.button === 2 && playing() && locked()) {
+    flags |= 512
+    pulses |= 512
+  }
   if (playing() && e.button === 0 && (locked() || e.target === canvas)) {
     flags |= 128
     pulses |= 128
@@ -269,7 +274,8 @@ window.addEventListener('mousedown', (e) => {
   }
 })
 window.addEventListener('mouseup', (e) => {
-  if (!e.button) flags &= ~128
+  if (e.button === 0) flags &= ~128
+  if (e.button === 2) flags &= ~512
 })
 window.addEventListener(
   'wheel',
@@ -303,8 +309,10 @@ function fixed() {
   pending.push(cmd)
   const action = predict(body, gun, cmd)
   if (action) {
-    sound.play(action, gun.slot)
-    if (action === 1) view!.lastFire = clock()
+    const slash = action === 1 && slashes(gun.slot, cmd.flags)
+    sound.play(action, gun.slot + (slash ? 1 : 0))
+    if (action === 1 && gun.slot === 2) view!.strike = { slash, time: clock() }
+    else if (action === 1) view!.lastFire = clock()
   }
   return true
 }
@@ -338,7 +346,7 @@ function reconcile(s: Snapshot) {
     pitch = me.pitch
     requested = me.slot
     pulses = 0
-    view!.lastFire = -1000
+    view!.lastFire = view!.strike.time = -1000
     at = s.tick - 4
   }
   state = s
@@ -424,7 +432,7 @@ function start(name: string, side: number) {
     if (packet.type === 132 && state) {
       const e = packet
       if (e.actor !== id || e.kind >= 4)
-        sound.play(e.kind, e.weapon, e.actor === id ? undefined : e.start, e.actor)
+        sound.play(e.kind, e.weapon + (e.info & 4 ? 1 : 0), e.actor === id ? undefined : e.start, e.actor)
       if (e.kind === 1) {
         view!.effect(e, e.actor === id)
         if (e.actor === id && e.victim !== 255) sound.play(7)

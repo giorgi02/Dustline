@@ -110,6 +110,8 @@ export function step(b: Body, i: Input, weapon: number) {
   } else if (v[1] < 0) ny = y + v[1] * dt
   p[1] = ny
 }
+/** The knife stabs with the primary button, which wins, and slashes with the secondary one. */
+export const slashes = (slot: number, flags: number) => slot === 2 && (flags & 640) === 512
 export function predict(b: Body, g: Gun, i: Input) {
   g.delay = Math.max(0, g.delay - 1)
   g.recoil = Math.max(0, g.recoil - 0.0019)
@@ -135,14 +137,15 @@ export function predict(b: Body, g: Gun, i: Input) {
       g.reserve[j] -= take
     }
   } else if (!g.delay) {
-    const attack = j === 1 ? g.want : down
+    const slash = slashes(j, i.flags)
+    const attack = j === 1 ? g.want : down || slash
     g.want = false
     if (j !== 2 && (i.flags & 256 || !g.ammo[j]) && g.ammo[j] < w.mag && g.reserve[j]) {
       g.reload = w.reload
       action = 2
     } else if (attack && (j === 2 || g.ammo[j])) {
       if (j !== 2) g.ammo[j]--
-      g.delay = w.interval
+      g.delay = slash ? R.slash.interval : w.interval
       action = 1
     }
   }

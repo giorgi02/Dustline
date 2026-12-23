@@ -12,7 +12,7 @@ Axes are X right, Y up, Z toward the viewer. Positions are in metres and velocit
 | 2 Input | 12 | u32 sequence at 1, u16 buttons at 5, i16 yaw at 7, i16 pitch at 9, u8 desired weapon at 11 |
 | 3 Echo | 5 | u32 nonce copied from type 130 |
 
-Input bits 0 through 8 mean forward, back, left, right, jump, duck, walk, primary fire and reload. All other bits must be zero. Yaw −32768 is invalid. Absolute pitch cannot exceed 16200. Sequence starts at one and advances modulo 2³², with a permitted forward gap of 1–4096. No client clocks, player IDs, shot endpoints or gameplay results are accepted. The connection identifies the player. Each command is one fixed step.
+Input bits 0 through 9 mean forward, back, left, right, jump, duck, walk, primary fire, reload and secondary attack. Only the knife has a secondary attack, and primary fire wins when both are held. All other bits must be zero. Yaw −32768 is invalid. Absolute pitch cannot exceed 16200. Sequence starts at one and advances modulo 2³², with a permitted forward gap of 1–4096. No client clocks, player IDs, shot endpoints or gameplay results are accepted. The connection identifies the player. Each command is one fixed step.
 
 ## Server messages
 
@@ -24,7 +24,7 @@ Input bits 0 through 8 mean forward, back, left, right, jump, duck, walk, primar
 | 132 Effect | 18 | u8 kind, u8 actor, u8 weapon, u8 victim or 255 for none, u8 info, 3 × i16 origin cm, 3 × i16 endpoint cm |
 | 255 Refused | 2 | u8 reason, 1 invalid nickname or side, 2 room full, 3 team full |
 
-Effects are 1 shot or knife strike, 2 reload, 3 switch, 4 step, 5 jump and 6 land. For a shot, info bit 0 denotes head contact and bit 1 elimination. The endpoint is the first surface, victim intersection or maximum range. Non-shot endpoints are unused. Death, ammo and scores remain recoverable from state even if a slow receiver misses an effect.
+Effects are 1 shot or knife strike, 2 reload, 3 switch, 4 step, 5 jump and 6 land. For a shot, info bit 0 denotes head contact, bit 1 elimination and bit 2 a knife slash instead of a stab. The endpoint is the first surface, victim intersection or maximum range. Non-shot endpoints are unused. Death, ammo and scores remain recoverable from state even if a slow receiver misses an effect.
 
 ## State layout
 

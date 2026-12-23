@@ -292,12 +292,12 @@ def knife():
 
 
 def gloves(index, desert=False):
-    section(['AR30_Hands','K12_Hands','Talon_Hands'][index])
+    section(['AR30_Hands','K12_Hands'][index])
     # Palm, flexed finger segments, cuff, canvas sleeve and seam bands.
     for left in ([False,True] if index==0 else [False]):
         s = -1 if left else 1
         y = 374 if left else (6 if index==0 else 2)
-        z = -42 if left else (-3 if index==2 else -86)
+        z = -42 if left else -86
         x = -42 if left else 27
         wrist = Vector((x+s*20,y-50,z-24))
         elbow = Vector((x+s*172,y-376,z-173))
@@ -314,15 +314,7 @@ def gloves(index, desert=False):
         box('Palm',leather,x,y,z,56,108,79,19,7,3)
         box('Back of glove',rubber,x+s*22,y-5,z,26,93,65,11,4,2)
         for j in range(4):
-            if index==2:
-                cy=y+34-j*23
-                a=(x,cy,z-19)
-                b=(-22,cy,z-29)
-                tip=(-35,cy,z-16)
-                joint=(-35,cy-2,z+14)
-                rod('Finger joint',rubber,tip,joint,12.5,11,10,2)
-                rod('Finger tip',leather,joint,(-17,cy-3,z+30),11,9,9,2)
-            elif left:
+            if left:
                 cy=y+34-j*22
                 a=(x,cy,z-10)
                 b=(x-s*39,cy,z-12)
@@ -353,9 +345,6 @@ def gloves(index, desert=False):
         if left:
             thumb=(-57,y-21,-24)
             end=(-56,y+38,12)
-        elif index==2:
-            thumb=(x-12,y-32,z+27)
-            end=(-24,y+24,z+35)
         elif desert:
             thumb=(9,-51,-66)
             end=(-33,-30,-57)
@@ -363,6 +352,47 @@ def gloves(index, desert=False):
             rod('Thumb tip',rubber,(-35,-9,-54),(-35,12,-50),14,12,10,2)
         rod('Thumb',leather,thumb,end,17,14,10,3)
         rod('Thumb pad',rubber,Vector(thumb).lerp(Vector(end),.7),Vector(end)+Vector((0,6,2)),16,13,10,2)
+
+
+def ball(name, mat, pos, r):
+    bm = bmesh.new()
+    bmesh.ops.create_icosphere(bm, subdivisions=2, radius=r*.001)
+    data = bpy.data.meshes.new(name)
+    bm.to_mesh(data)
+    bm.free()
+    return piece(name, data, mat, pos)
+
+
+def knife_glove():
+    """Right fist in a sabre grip around the scaled Talon handle, thumb along the spine."""
+    section('Talon_Hands')
+
+    def chain(points, radii, mats):
+        for i, mat in enumerate(mats):
+            rod('Glove finger', mat, points[i], points[i+1], radii[i], radii[i+1], 12)
+            ball('Finger joint', mat, points[i+1], radii[i+1]*1.02)
+
+    wrist = Vector((33,-66,-7))
+    # The palm lies on the right of the handle, from the heel to a raked knuckle row.
+    heel = [(-74,20),(-76,-20),(-50,-36),(-28,-39),(44,-21),(54,-3),(46,17),(12,30),(-40,31)]
+    panel('Palm', leather, 29, 29, heel, 10, 4)
+    panel('Back of glove', rubber, 43, 9, [(-50,15),(-50,-18),(-28,-27),(28,-14),(36,1),(28,13),(4,20)], 3, 3)
+    ball('Palm heel', leather, (14,-42,22), 15)
+    ball('Wrist', leather, wrist, 29)
+    for j in range(4):
+        y, z, r = 41-j*23.5, -5-j*6.5, (12.2,12.6,12.2,11)[j]
+        knuckle = (35,y,z)
+        points = [knuckle, (27,y+5,z*.3-29), (-13,y+4,-29), (-29,y,-9), (-25,y-3,9)]
+        ball('Knuckle', rubber, (39,y,z), r*1.08)
+        chain(points, [r*1.06,r,r*.93,r*.9,r*.8], [leather,leather,leather,rubber])
+    # The thumb presses forward along the handle and locks over the index finger.
+    chain([(17,-36,24),(3,-8,31),(-13,20,27),(-18,41,19)], [16,13.5,12,10], [leather,leather,rubber])
+    # The forearm turns at the wrist, which is the origin of its mesh. It lies along the weapon axis.
+    section('Talon_Arm')
+    for a, b, r, r2, mat in [(0,44,27,34,leather), (27,38,34,35,rubber), (38,92,37,43,dark),
+                             (57,69,42,43,leather), (84,420,47,76,canvas), (86,100,51,52,canvas_edge),
+                             (138,154,57,58,canvas_edge), (262,278,69,70,canvas_edge)]:
+        rod('Sleeve', mat, (0,-a,0), (0,-b,0), r, r2, n=18, bevel=1.3)
 
 
 def bake(group, graph, palette):
@@ -417,7 +447,7 @@ def export():
         shift = {'AR30':(0,-.24,.32),'K12':(0,-.12,-.05),'Talon':(0,-.19,-.37)}[slot]
         for o in g.objects:
             o.location += Vector(shift)
-        if g.name.endswith('_Hands'):
+        if g.name.endswith(('_Hands','_Arm')):
             g.hide_viewport = g.hide_render = True
     for area in bpy.context.screen.areas:
         if area.type=='VIEW_3D':
@@ -462,8 +492,9 @@ if __name__ == '__main__':
         rifle()
         pistol()
         knife()
-        for i in range(3):
+        for i in range(2):
             gloves(i)
+        knife_glove()
         export()
     except Exception:
         log(traceback.format_exc())

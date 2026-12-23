@@ -2,11 +2,15 @@ import * as T from 'three'
 import { town } from './town.ts'
 import { lights } from './geometry.ts'
 import { hands, soldier } from './models.ts'
+import { sample, slash, stab } from './melee.ts'
 import { R, speed } from './physics.ts'
 import { characterOf, characters, seats, sides } from './teams.ts'
 import type { Body, Gun, Shot, Snapshot, Vec } from './protocol.ts'
 
 type Soldier = ReturnType<typeof soldier>
+/** The elbow of the knife arm below the right edge of the view, and the axis of the forearm mesh. */
+const elbow = new T.Vector3(0.3, -0.42, 0.05),
+  forearm = new T.Vector3(0, 0, 1)
 /** A chevron over teammates. It ignores depth, so it also shows through walls. */
 function marker() {
   const canvas = document.createElement('canvas')
@@ -43,6 +47,7 @@ export class View {
   marks = Array.from({ length: seats }, () => new T.Sprite(this.badge))
   frustum = new T.Frustum()
   viewProjection = new T.Matrix4()
+  reach = new T.Vector3()
   playerBounds = new T.Sphere(new T.Vector3(), 1.55)
   flash = new T.Mesh(new T.OctahedronGeometry(0.073), new T.MeshBasicMaterial({ color: 0xffdb68 }))
   effects = Array.from({ length: 48 }, () => ({
@@ -51,6 +56,8 @@ export class View {
   }))
   cursor = 0
   lastFire = -1
+  /** The latest knife attack of the local player. */
+  strike = { slash: false, time: -1000 }
   swap = -1
   bob = 0
   eye = 0
@@ -122,6 +129,8 @@ export class View {
     )
   }
   effect(e: Shot, own: boolean) {
+    if (e.kind === 1 && e.weapon === 2 && !own)
+      for (const model of this.people[e.actor]) model?.strike(!!(e.info & 4))
     if (!this.fx || e.kind !== 1 || e.weapon === 2) return
     for (let i = own ? 1 : 0; i <= 3; i++) {
       const f = this.effects[this.cursor++ % this.effects.length]
@@ -249,7 +258,7 @@ export class View {
     r.clear()
     r.render(this.scene, cam)
     if (!hp) return
-    const { root: g, magazine, slide } = this.models[j]
+    const { root: g, magazine, slide, arm } = this.models[j]
     for (const m of this.models) m.root.visible = m.root === g
     if (this.slot !== j) {
       this.slot = j
@@ -266,21 +275,27 @@ export class View {
       magazine.position.set(-0.018 * pull, -0.23 * pull, (j === 0 ? -0.04 : 0.045) * pull)
     }
     const change = Math.max(0, 1 - (now - this.swap) / 255)
-    const stab = j === 2 ? Math.max(0, Math.sin(Math.min(1, (now - this.lastFire) / 285) * Math.PI)) : 0
-    g.position.set(
-      (j === 0 ? 0.212 : j === 1 ? 0.181 : 0.184) + Math.sin(this.bob) * run * 0.0013 - stab * 0.18,
-      (j === 0 ? -0.17 : j === 1 ? -0.127 : -0.158) +
-        Math.cos(this.bob * 2) * run * 0.0008 -
-        reload * 0.106 -
-        change * 0.26 +
-        stab * 0.085,
-      (j === 0 ? -0.428 : j === 2 ? -0.422 : -0.401) + kick * 0.045 - stab * 0.18,
-    )
-    g.rotation.set(
-      0.028 + kick * 0.086 + reload * 0.48 + (j === 2 ? 0.314 : 0),
-      (j === 2 ? 0.216 : 0.149) + stab * 0.49,
-      -reload * 0.8 + stab * 0.62 + (j === 2 ? -0.42 : -0.048),
-    )
+    const swayX = Math.sin(this.bob) * run * 0.0013,
+      swayY = Math.cos(this.bob * 2) * run * 0.0008
+    if (arm) {
+      const [x, y, z, pitch, yaw, roll] = sample(this.strike.slash ? slash : stab, now - this.strike.time)
+      const breath = Math.sin(now * 0.0016)
+      // The knife is drawn from below, the point rising last.
+      const draw = change * change
+      g.position.set(x + swayX, y + swayY + breath * 0.0012 - draw * 0.24, z + draw * 0.06)
+      g.rotation.set(pitch + breath * 0.006 - draw * 0.9, yaw + draw * 0.5, roll - draw * 0.5)
+      // The forearm keeps pointing at the elbow, so the wrist does the turning.
+      g.updateMatrix()
+      const aim = g.worldToLocal(this.reach.copy(elbow)).sub(arm.position).normalize()
+      arm.quaternion.setFromUnitVectors(forearm, aim)
+    } else {
+      g.position.set(
+        (j === 0 ? 0.212 : 0.181) + swayX,
+        (j === 0 ? -0.17 : -0.127) + swayY - reload * 0.106 - change * 0.26,
+        (j === 0 ? -0.428 : -0.401) + kick * 0.045,
+      )
+      g.rotation.set(0.028 + kick * 0.086 + reload * 0.48, 0.149, -reload * 0.8 - 0.048)
+    }
     this.flash.visible = this.fx && j !== 2 && now - this.lastFire < 51
     if (this.flash.visible) {
       g.updateMatrix()

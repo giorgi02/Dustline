@@ -33,6 +33,7 @@ await run(async () => {
       const log = {
         page,
         shots: 0,
+        slashes: 0,
         slots: new Set(),
         jump: false,
         crouch: false,
@@ -61,7 +62,10 @@ await run(async () => {
             log.moved ||= Math.hypot(...s.v) > 1
             log.reload ||= !!s.reload
           }
-          if (s.type === 132 && s.kind === 1 && s.actor === log.id) log.shots++
+          if (s.type === 132 && s.kind === 1 && s.actor === log.id) {
+            log.shots++
+            if (s.info & 4) log.slashes++
+          }
         }),
       )
       await page.goto(base, { waitUntil: 'networkidle' })
@@ -142,6 +146,12 @@ await run(async () => {
     await p.mouse.up()
     await sleep(350)
     await p.screenshot({ path: out + 'knife.png' })
+    await p.mouse.down({ button: 'right' })
+    await sleep(110)
+    await p.screenshot({ path: out + 'slash.png' })
+    await p.mouse.up({ button: 'right' })
+    await sleep(500)
+    assert.equal(a.slashes > 0, await p.evaluate(() => !!document.pointerLockElement))
     await p.keyboard.press('1')
     await sleep(440)
     // With Shift held the browser reports a horizontal wheel. Both directions must still differ.

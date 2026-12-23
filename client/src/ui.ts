@@ -44,6 +44,7 @@ $('lobby').style.setProperty('--grit', 'url(' + grit.toDataURL() + ')')
 for (const [name, key] of Object.entries({
   Move: 'W A S D',
   'Aim / Fire': 'Mouse / LMB',
+  'Knife stab / Slash': 'LMB / RMB',
   'Jump / Bunny hop': 'Space',
   Walk: 'Shift',
   Crouch: 'Ctrl or C',

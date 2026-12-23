@@ -2,6 +2,7 @@ import * as T from 'three'
 import { clone } from 'three/examples/jsm/utils/SkeletonUtils.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { R } from './physics.ts'
+import { strikePose } from './melee.ts'
 
 const V = T.Vector3,
   Q = T.Quaternion
@@ -63,33 +64,66 @@ export type Character = {
   mounts: T.Matrix4[]
   stances: Pose[]
 }
+type Triple = [number, number, number]
+/** Where the knife and the free hand are at rest and in the strikes, in the order of melee.ts. */
+const knifePoses: { twist: number; at: Triple; angle: Triple; guard: Triple }[] = [
+  { twist: -0.16, at: [0.245, 1.215, -0.45], angle: [0.34, 0.3, -0.3], guard: [-0.13, 1.28, -0.2] },
+  { twist: -0.5, at: [0.3, 1.24, -0.33], angle: [0.15, 0.2, -0.4], guard: [-0.1, 1.3, -0.27] },
+  { twist: 0.42, at: [0.05, 1.36, -0.74], angle: [0.02, 0.05, -0.6], guard: [-0.2, 1.22, -0.12] },
+  { twist: -0.55, at: [0.46, 1.48, -0.36], angle: [0.75, -0.35, -1], guard: [-0.1, 1.3, -0.26] },
+  { twist: 0.5, at: [-0.14, 1.2, -0.54], angle: [0, 1.2, -1.35], guard: [-0.24, 1.18, -0.1] },
+]
 const jointNames = (o: T.Object3D) => o.name.replace('mixamorig', '')
-function pose({ source, grips, mounts }: Character, slot: number) {
+/** Places the knife in the closed right hand: the handle runs through the curl of the fingers. */
+function fist(rig: T.Object3D) {
+  const middle = (finger: string) =>
+    [1, 2, 3]
+      .reduce((sum, j) => sum.add(pos(bone(rig, 'RightHand' + finger + j))), new V())
+      .divideScalar(3)
+  const index = middle('Index'),
+    pinky = middle('Pinky')
+  const fingers = pos(bone(rig, 'RightHandMiddle1')).sub(pos(bone(rig, 'RightHand'))).normalize()
+  // The handle crosses the palm at a slant, so the blade leans from the knuckle row towards the fingers.
+  const blade = index.clone().sub(pinky).normalize().addScaledVector(fingers, 0.5).normalize()
+  const spine = fingers.negate().addScaledVector(blade, -fingers.dot(blade)).normalize()
+  const back = blade.negate()
+  return new T.Matrix4()
+    .makeBasis(spine.clone().cross(back), spine, back)
+    .setPosition(index.add(pinky).multiplyScalar(0.5))
+}
+/** Solves the arms for a weapon. Entries of `grips` past the three slots are strikes with the knife. */
+function pose({ source, grips, mounts }: Character, slot: number, knife = knifePoses[0]) {
   const rig = clone(source),
     chest = bone(rig, 'Spine2'),
     head = bone(rig, 'Head')
   const headRest = rot(head)
-  const twist = slot === 0 ? -0.49 : -0.16
+  const twist = slot === 0 ? -0.49 : slot === 1 ? -0.16 : knife.twist
   chest.quaternion.copy(localRotation(chest, new Q().setFromAxisAngle(up, twist).multiply(rot(chest))))
   head.quaternion.copy(localRotation(head, headRest))
-  const mount = [new V(0.115, 1.405, -0.253), new V(0.034, 1.425, -0.51), new V(0.274, 1.206, -0.462)][
-    slot
-  ]
-  const angle = slot === 2 ? new Q().setFromEuler(new T.Euler(0.23, 0.32, -0.38)) : new Q()
-  chest.updateWorldMatrix(true, false)
-  mounts.push(
-    chest.matrixWorld
-      .clone()
-      .invert()
-      .multiply(new T.Matrix4().compose(mount, angle, new V(1, 1, 1))),
-  )
+  const mount = [new V(0.115, 1.405, -0.253), new V(0.034, 1.425, -0.51), new V(...knife.at)][slot]
+  const angle = slot === 2 ? new Q().setFromEuler(new T.Euler(...knife.angle)) : new Q()
+  // The guns ride on the chest. The knife stays in the hand, which moves it through the strikes.
+  if (slot < 2) {
+    chest.updateWorldMatrix(true, false)
+    mounts.push(
+      chest.matrixWorld
+        .clone()
+        .invert()
+        .multiply(new T.Matrix4().compose(mount, angle, new V(1, 1, 1))),
+    )
+  }
   for (const side of ['Right', 'Left']) {
     const s = side === 'Right' ? 1 : -1
     const wrist = bone(rig, side + 'Hand')
     const target = (
       s > 0
-        ? [new V(0.162, 1.315, -0.145), new V(0.088, 1.345, -0.398), new V(0.3, 1.19, -0.339)]
-        : [new V(-0.012, 1.313, -0.389), new V(-0.037, 1.305, -0.365), new V(-0.27, 1.201, -0.272)]
+        ? [
+            new V(0.162, 1.315, -0.145),
+            new V(0.088, 1.345, -0.398),
+            // The knife places its own wrist below.
+            mount.clone(),
+          ]
+        : [new V(-0.012, 1.313, -0.389), new V(-0.037, 1.305, -0.365), new V(...knife.guard)]
     )[slot]
     // The bind pose has horizontal arms with the palms facing down.
     const roll = s < 0 && slot === 0 ? 2.24 : -s * 1.47
@@ -101,14 +135,6 @@ function pose({ source, grips, mounts }: Character, slot: number) {
     const palm = pos(bone(source, side + 'HandMiddle1')).sub(pos(neutralHand))
     const missing = (s > 0 ? 0.139 : 0.157) - palm.length()
     if (missing > 0.005) target.addScaledVector(palm.normalize().applyQuaternion(turn), missing)
-    limb(
-      bone(rig, side + 'Arm'),
-      bone(rig, side + 'ForeArm'),
-      wrist,
-      target,
-      new V(s * 0.64, -1, 0.24),
-      turn.multiply(rot(neutralHand)),
-    )
     for (const finger of ['Index', 'Middle', 'Ring', 'Pinky']) {
       for (let j = 1; j <= 3; j++) {
         const knuckle = bone(rig, side + 'Hand' + finger + j)
@@ -119,6 +145,16 @@ function pose({ source, grips, mounts }: Character, slot: number) {
         knuckle.rotateOnAxis(axis, curl)
       }
     }
+    const end = turn.multiply(rot(neutralHand))
+    if (slot === 2 && s > 0) {
+      const held = fist(rig)
+      if (grips.length === slot) mounts.push(wrist.matrixWorld.clone().invert().multiply(held))
+      // Carry the hand along with the knife to where the pose wants it.
+      const grip = new Q().setFromRotationMatrix(held).invert()
+      end.copy(angle).multiply(grip).multiply(rot(wrist))
+      target.copy(pos(wrist)).applyMatrix4(held.invert()).applyQuaternion(angle).add(mount)
+    }
+    limb(bone(rig, side + 'Arm'), bone(rig, side + 'ForeArm'), wrist, target, new V(s * 0.64, -1, 0.24), end)
   }
   const pose: Pose = new Map()
   rig.traverse((o) => {
@@ -172,6 +208,7 @@ export async function loadCharacter(url: string): Promise<Character> {
   })
   const character: Character = { source, clips, scale, grips: [], mounts: [], stances: [] }
   for (let slot = 0; slot < 3; slot++) pose(character, slot)
+  for (const strike of knifePoses.slice(1)) pose(character, 2, strike)
   stance(character, true)
   stance(character, false)
   return character
@@ -197,7 +234,8 @@ export function operator({ source, clips, scale, grips, mounts, stances }: Chara
     rig = clone(source)
   const hips = bone(rig, 'Hips'),
     spine = bone(rig, 'Spine'),
-    chest = bone(rig, 'Spine2')
+    chest = bone(rig, 'Spine2'),
+    fist = bone(rig, 'RightHand')
   const baseY = hips.position.y,
     rest = spine.quaternion.clone()
   const pitchAxis = right.clone().applyQuaternion(rot(hips).invert())
@@ -210,7 +248,7 @@ export function operator({ source, clips, scale, grips, mounts, stances }: Chara
   const held = weapons.map((weapon, i) => {
     const w = weapon.clone()
     mounts[i].decompose(w.position, w.quaternion, w.scale)
-    chest.add(w)
+    ;(i === 2 ? fist : chest).add(w)
     return w
   })
   const bind = (p: Pose) => Array.from(p, ([name, q]) => ({ joint: bone(rig, name), q }))
@@ -223,6 +261,14 @@ export function operator({ source, clips, scale, grips, mounts, stances }: Chara
     velocity = 0,
     phase = 0,
     duck = 0
+  let striking = false,
+    slash = false,
+    clock = 0
+  function strike(kind: boolean) {
+    striking = true
+    slash = kind
+    clock = 0
+  }
   function update(
     dt: number,
     speed: number,
@@ -235,11 +281,27 @@ export function operator({ source, clips, scale, grips, mounts, stances }: Chara
     if (snap) {
       velocity = speed
       duck = crouched ? 1 : 0
+      // Put the arms back in case the body was last seen in the middle of a strike.
+      striking = false
+      selected = -1
     }
     if (slot !== selected) {
       for (const { joint, q } of arms[slot]) joint.quaternion.copy(q)
       held.forEach((w, i) => (w.visible = i === slot))
       selected = slot
+    }
+    if (striking) {
+      clock += dt * 1000
+      // A weapon change ends a strike early. Its own arms are already in place then.
+      const step = slot === 2 ? strikePose(slash, clock) : undefined
+      if (step)
+        arms[2 + step.from].forEach(({ joint, q }, i) =>
+          joint.quaternion.slerpQuaternions(q, arms[2 + step.to][i].q, step.mix),
+        )
+      else {
+        striking = false
+        if (slot === 2) for (const { joint, q } of arms[2]) joint.quaternion.copy(q)
+      }
     }
     velocity += (speed - velocity) * Math.min(1, dt * 14)
     duck += ((crouched ? 1 : 0) - duck) * Math.min(1, dt * 21)
@@ -267,5 +329,5 @@ export function operator({ source, clips, scale, grips, mounts, stances }: Chara
     }
     shadow.visible = ground
   }
-  return { root, update, died: 0, life: -1 }
+  return { root, update, strike, died: 0, life: -1 }
 }
