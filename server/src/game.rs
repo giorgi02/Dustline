@@ -111,6 +111,8 @@ pub struct Player {
     pub wake: u32,
     pub input: Input,
     pub life: u16,
+    /// The fighter drawn for this life in a free-for-all. Always 0 in a team, which has its own.
+    pub figure: u8,
     /// Pending commands with the number of ticks each has waited.
     pub queue: VecDeque<(Input, u8)>,
     pub last: u32,
@@ -171,7 +173,8 @@ pub struct Game {
     /// Index into MAPS. The next map loads when a new round starts.
     pub map: usize,
     serial: u16,
-    seed: u32,
+    /// State of the random generator. Must not be zero.
+    pub seed: u32,
 }
 impl Default for Game {
     fn default() -> Self {
@@ -290,6 +293,7 @@ impl Game {
         let Some(pos) = pos else { return };
         self.serial = self.serial.wrapping_add(1);
         p.life = self.serial;
+        p.figure = (p.stats.team == 0 && random(&mut self.seed) > 0.) as u8;
         p.hp = 100;
         p.wake = 0;
         p.guns = Guns::fresh();

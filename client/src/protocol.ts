@@ -12,6 +12,8 @@ export type Pose = {
   hp: number
   slot: number
   team: number
+  /** Fighter drawn for this life, an index into the characters. */
+  figure: number
 }
 export type Score = {
   id: number
@@ -118,6 +120,7 @@ export class Decoder {
           duck: !!(b & 1),
           ground: !!(b & 2),
           team: (b >> 2) & 3,
+          figure: (b >> 4) & 1,
           hp: byte(),
           slot: byte(),
         }

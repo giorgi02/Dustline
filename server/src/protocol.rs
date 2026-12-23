@@ -90,7 +90,10 @@ impl Frame {
                 life: p.life,
                 xyz: p.body.p.map(|x| (x * 100.).round() as i16),
                 aim: [p.input.yaw, p.input.pitch].map(|x| (x * UNIT).round() as i16),
-                flags: p.body.duck as u8 | ((p.body.ground as u8) << 1) | (p.stats.team << 2),
+                flags: p.body.duck as u8
+                    | ((p.body.ground as u8) << 1)
+                    | (p.stats.team << 2)
+                    | (p.figure << 4),
                 hp: p.hp,
                 slot: p.guns.slot,
             };

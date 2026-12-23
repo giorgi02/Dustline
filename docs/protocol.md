@@ -48,7 +48,7 @@ Effects are 1 shot or knife strike, 2 reload, 3 switch, 4 step, 5 jump and 6 lan
 | 51 | f32 | Recoil in radians |
 | 55 | variable | Changed poses, then optional roster |
 
-Read one 15-byte pose for each set changed bit in increasing slot order. Its fields are u16 life serial, 3 × i16 XYZ in centimetres, i16 yaw, i16 pitch, u8 flags (bit 0 duck, bit 1 grounded, bits 2–3 team, 0 in the free-for-all), u8 health, u8 equipped weapon. Remove slots absent from the active mask. Retain other unchanged poses. The recipient uses the exact floats in the header to replay unacknowledged commands.
+Read one 15-byte pose for each set changed bit in increasing slot order. Its fields are u16 life serial, 3 × i16 XYZ in centimetres, i16 yaw, i16 pitch, u8 flags (bit 0 duck, bit 1 grounded, bits 2–3 team, 0 in the free-for-all, bit 4 the fighter drawn for this life in the free-for-all, 0 C2 or 1 C4, and always 0 in a team), u8 health, u8 equipped weapon. Remove slots absent from the active mask. Retain other unchanged poses. The recipient uses the exact floats in the header to replay unacknowledged commands.
 
 When flag bit 2 is set, replace the roster. Read u8 row count, 2 × u16 team eliminations (zero in the free-for-all) and then that many rows in official rank order. Each contains u8 slot, u8 rank, u8 team, u16 kills, u16 deaths, u16 ping in whole milliseconds, u8 name length and that many bytes of UTF-8. In results the rows are frozen at the round boundary and can differ from current membership.
 

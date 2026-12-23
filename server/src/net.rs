@@ -11,6 +11,7 @@ use axum::{
     serve::ListenerExt,
 };
 use std::{
+    hash::{BuildHasher, RandomState},
     net::SocketAddr,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -266,6 +267,7 @@ pub async fn run() {
     let host: Host = ["ffa", "teams"].map(|mode| {
         let mut game = Game::default();
         game.map = map;
+        game.seed = RandomState::new().hash_one(mode) as u32 | 1;
         Room {
             game: Arc::new(Mutex::new(game)),
             frames: watch::channel(Default::default()).0,

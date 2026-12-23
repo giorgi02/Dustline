@@ -15,8 +15,15 @@ export type Level = {
   boxes: Box[]
   spawns: Vec[]
 }
-/** In the server's rotation order. A state packet names the current one by index. */
-export const maps = [sirocco, khamsin] as unknown as Level[]
+/**
+ * In the server's rotation order. A state packet names the current one by index.
+ * Boxes are rounded to the server's 32-bit floats. It reports a player on the 1.04 m well at
+ * 1.03999996, which against an unrounded box is inside it: the client would crouch on every snapshot.
+ */
+export const maps = ([sirocco, khamsin] as unknown as Level[]).map((map) => ({
+  ...map,
+  boxes: map.boxes.map(([tag, ...sides]) => [tag, ...sides.map(Math.fround)] as Box),
+}))
 export let boxes = maps[0].boxes
 export function setMap(index: number) {
   boxes = maps[index].boxes
@@ -67,7 +74,8 @@ export function step(b: Body, i: Input, weapon: number) {
   const sc = Math.min(1, R.maxSpeed / speed(b))
   for (let a = 0; a <= 2; a += 2) {
     v[a] *= sc
-    const before = p[a]
+    const before = p[a],
+      feet = p[1]
     p[a] += v[a] * dt
     if (!clear(p, h)) {
       p[1] += R.step
@@ -75,7 +83,8 @@ export function step(b: Body, i: Input, weapon: number) {
       p[a] = before
       if (up && clear(p, h)) p[a] += v[a] * dt
       else {
-        p[1] -= R.step
+        // Subtracting the step again can round to just below the floor and drop the player into it.
+        p[1] = feet
         v[a] = 0
       }
     }

@@ -36,6 +36,31 @@ test('fixed step motion, crouch passage, stairs and diagonal cap', () => {
   for (let n = 0; n < 60; n++) step(c, cmd(1), 0)
   assert(!c.duck)
 })
+test('replaying from a server position never sinks into or crouches on any surface', (t) => {
+  t.after(() => setMap(0))
+  for (const [index, map] of maps.entries()) {
+    setMap(index)
+    for (const [tag, x, y, z, a, top, c] of map.boxes)
+      for (const u of [0.1, 0.5, 0.9])
+        for (const w of [0.1, 0.5, 0.9]) {
+          // Snapshots carry 32-bit floats.
+          const p = [x + (a - x) * u, top, z + (c - z) * w].map(Math.fround)
+          if (!clear([p[0], top + 0.001, p[2]], R.height)) continue
+          const where = map.name + ' ' + tag + ' ' + [x, y, z]
+          const still = body(...p)
+          step(still, cmd(), 0)
+          assert(still.p[1] === p[1] && still.ground && !still.duck, where)
+          // Walk into whatever is next to it, such as the pillar on the well or a parapet.
+          for (const flags of [1, 2, 4, 8]) {
+            const b = body(...p)
+            for (let n = 0; n < 60; n++) {
+              step(b, cmd(flags), 0)
+              assert(!b.duck && clear(b.p, R.height), where)
+            }
+          }
+        }
+  }
+})
 test('all spawns of every map connect through walkable routes including the stairs', (t) => {
   t.after(() => setMap(0))
   for (const [index, map] of maps.entries()) {
@@ -115,6 +140,10 @@ test(
         assert.equal(s.players.filter(Boolean).length, 16)
         assert(first.full > 0 && s.scores.every((row) => row.rank === 1))
         assert.equal(s.map, 0)
+        // Everyone sees the same fighters. Sixteen draws of one kind have a chance of 1 in 32768.
+        const figures = s.players.map((p) => p.figure)
+        assert.deepEqual(clients[1].state.players.map((p) => p.figure), figures)
+        assert.deepEqual([...new Set(figures)].sort(), [0, 1])
         const rejected = new WebSocket(url)
         await once(rejected, 'open')
         const reply = once(rejected, 'message')

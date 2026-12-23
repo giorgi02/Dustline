@@ -154,9 +154,9 @@ export class View {
     this.badge.color.set(sides[team].color)
     for (let i = 0; i < seats; i++) {
       const next = b.players[i],
-        kind = next && i !== id ? characterOf(next.team) : -1
+        kind = next && i !== id ? characterOf(next.team, next.figure) : -1
       this.marks[i].visible = false
-      // A seat can pass from one team to the other.
+      // A seat changes character with its team or, in the free-for-all, with a new life.
       this.people[i].forEach((other, k) => {
         if (!other || k === kind) return
         other.root.removeFromParent()

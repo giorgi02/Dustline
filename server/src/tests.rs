@@ -138,6 +138,38 @@ fn seats_and_spawns() {
     assert_eq!(g.join("Again".into(), 0), Ok(2));
 }
 #[test]
+fn figures_are_drawn_for_every_life() {
+    // Bit 4 of the pose flags, after the header, life, position and aim.
+    let sent = |g: &Game| Encoder::default().encode(&Frame::new(g, 6400), 0)[55 + 12] >> 4;
+    let first: Vec<_> = (1..=64)
+        .map(|seed| {
+            let mut g = Game::default();
+            g.seed = 0x9e3779b1u32.wrapping_mul(seed) | 1;
+            g.join("First".into(), 0).unwrap();
+            assert_eq!(sent(&g), me(&g).figure);
+            me(&g).figure
+        })
+        .collect();
+    let mut g = setup();
+    let lives: Vec<_> = (0..200)
+        .map(|_| {
+            let wake = g.tick + 1;
+            let p = g.players[0].as_mut().unwrap();
+            p.hp = 0;
+            p.wake = wake;
+            g.step();
+            assert_eq!(me(&g).hp, 100);
+            assert_eq!(sent(&g), me(&g).figure);
+            me(&g).figure
+        })
+        .collect();
+    for draws in [first, lives] {
+        let nomads = draws.iter().filter(|&&f| f == 1).count();
+        assert!(draws.iter().all(|&f| f < 2));
+        assert!((draws.len() / 3..=draws.len() * 2 / 3).contains(&nomads));
+    }
+}
+#[test]
 fn bounds_movement_stairs_and_air() {
     let mut b = Body {
         p: [8., 0., -17.],

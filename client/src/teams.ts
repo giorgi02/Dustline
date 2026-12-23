@@ -12,5 +12,5 @@ export const characters = [
   { code: 'C2', name: 'Breacher' },
   { code: 'C4', name: 'Nomad' },
 ]
-/** The free-for-all uses the first character for everyone. */
-export const characterOf = (team: number) => (team === 2 ? 1 : 0)
+/** A team has its own character. In the free-for-all the server draws one for every life. */
+export const characterOf = (team: number, figure: number) => (team ? team - 1 : figure)
