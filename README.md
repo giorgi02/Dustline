@@ -19,7 +19,7 @@ To move the game to another Windows x64 host, copy the release folder. No intern
 | Crouch, walk | Hold Ctrl or C, hold Shift |
 | Knife stab, knife slash | Left mouse button, right mouse button |
 | Reload | R |
-| AR-30, K-12, Talon | 1, 2, 3 or wheel |
+| Rifle, pistol, knife | 1, 2, 3 or wheel |
 | Grenade, smoke | 4, 5 or wheel |
 | Throw far, lob short | Hold and release the left, right mouse button |
 | Last weapon held | Q |
@@ -31,7 +31,7 @@ Health returns by itself: after 5 seconds without a wound you regain about 10 HP
 
 You start each life with one grenade and one smoke. Holding the button readies it and letting go throws it, so you can take aim first. Switching weapons puts it away unused. The grenade goes off 1.6 seconds after the throw and kills within about 1.5 m, fading to nothing at 6.5 m. Walls stop it. It spares teammates but not you. The smoke opens where it comes to rest, hides everything behind and inside it for 12 seconds and hurts nobody. A throw at eye level ends about 20 m away and a lob about 9 m.
 
-Choose **Fighters** in the lobby to inspect [the Breacher](docs/breacher.png) and [the Nomad](docs/nomad.png). Drag to rotate, then try each weapon and movement. The Breachers use C2 and the Nomads C4. In the free-for-all every player gets one of the two at random, drawn again at each spawn. The local camera stays in first person.
+Choose **Fighters** in the lobby to inspect [the Breacher](docs/breacher.png) and [the Nomad](docs/nomad.png). Drag to rotate, then try each weapon and movement. The Breachers use C2 and the Nomads C4. In the free-for-all every player gets one of the two at random, drawn again at each spawn. Each fighter carries weapons of their own: the Breacher an M4, an M9 and a bayonet, the Nomad the AR-30, K-12 and Talon. They differ only in looks and name, so damage, range and reload times are the same. The local camera stays in first person.
 
 ### Team play
 
@@ -67,11 +67,15 @@ blender --background --factory-startup --python-exit-code 1 --python scripts/mes
 
 Open [Dustline-Walnut.blend](art/Dustline-Walnut.blend) to inspect or edit [the AR-30](docs/sirocco.png), [K-12](docs/k12.png) and [Talon](docs/talon.png). The hands are hidden in the viewport so you can inspect the grips. The repository also contains the earlier [A1, P1 and K1 scene](art/Dustline-Desert.blend). The source ZIP omits that scene to save space. Append `-- --desert` to the export command to recreate it and restore those weapons. The original procedural scene remains in [Dustline.blend](art/Dustline.blend).
 
-The game uses the bundled `client/src/armory.glb`. A regular build works without Blender or Meshy. To regenerate the GLB and the editable Blender scene from the selected A3, P3 and K3 meshes in `art/meshy`, run the following command from the project root using Blender 5.3, then rebuild. Keep a separate copy of any manual edits before regenerating.
+The Breacher's M4, M9 and bayonet are in [Dustline-Service.blend](art/Dustline-Service.blend).
+
+The game uses the bundled `client/src/armory.glb` for the Nomad's weapons and all hands, and `client/src/service.glb` for the Breacher's weapons. A regular build works without Blender or Meshy. To regenerate the GLB and the editable Blender scene from the selected A3, P3 and K3 meshes in `art/meshy`, run the following command from the project root using Blender 5.3, then rebuild. Keep a separate copy of any manual edits before regenerating.
 
 ```sh
 blender --background --factory-startup --python-exit-code 1 --python scripts/meshy_weapons.py
 ```
+
+Append `-- --service` to regenerate the Breacher's set from the A6, P6 and K6 meshes instead.
 
 The script fits each weapon to its grip, splits off both magazines and the pistol slide, then exports the animated parts with a shared origin per weapon. It arranges the weapons for display after export. The original procedural generator writes its separate asset to `art/legacy.glb`.
 
@@ -99,6 +103,6 @@ The load utility accepts CLIENTS (1–16), SECONDS_TO_RUN (default 15, use 311 f
 - [Architecture](docs/architecture.md) covers the fixed-step worker, movement, rewind, prediction and presentation.
 - [Binary protocol](docs/protocol.md) lists all messages and offsets.
 - [Benchmarks and limitations](docs/performance.md) distinguishes host measurements from physical LAN testing.
-- [Title artwork](docs/art.md) records the generation prompt. Meshy generated the weapon models from the [selected artwork](art/meshy/selection.png). Gloves, environment textures and all audio are generated locally, so the game plays offline. `client/src/synth.ts` synthesizes the gunshots, reloads, knife, grenades and footsteps. Three.js, Anton and Barlow Condensed notices ship with the build.
+- [Title artwork](docs/art.md) records the generation prompt. Meshy generated the weapon models from the selected artwork for [the Nomad](art/meshy/selection.png) and [the Breacher](art/meshy/breacher-selection.png). Gloves, environment textures and all audio are generated locally, so the game plays offline. `client/src/synth.ts` synthesizes the gunshots, reloads, knife, grenades and footsteps. Three.js, Anton and Barlow Condensed notices ship with the build.
 
 Server modules are in `server/src`, client and test tools in `client/src` and `client/test`. Tune movement, weapon damage and delays in `shared/rules.json`. Level geometry and spawn positions live in `shared/sirocco.json` and `shared/khamsin.json`. To add a map, list its file in `server/src/world.rs` and `client/src/physics.ts` in the same order. Rebuild both sides together.

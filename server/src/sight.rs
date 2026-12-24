@@ -170,7 +170,11 @@ impl Game {
     pub fn notices(&self) -> Vec<Notice> {
         self.events.iter().map(|e| self.notice(*e)).collect()
     }
-    fn notice(&self, event: Event) -> Notice {
+    fn notice(&self, mut event: Event) -> Notice {
+        // The feed names the weapon, which depends on a fighter the reader may not see.
+        if event.info & 2 != 0 && matches!(event.kind, 1 | 7 | 9) {
+            event.info |= self.players[event.actor as usize].as_ref().map_or(0, |p| p.figure) << 5
+        }
         let e = &event;
         let (actor, victim) = (e.actor as usize, e.victim as usize);
         let gun = e.kind == 1 && e.weapon < 2;

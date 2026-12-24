@@ -1,5 +1,6 @@
 """Fit the selected Meshy assets to Dustline's existing first-person animations.
 Run in Blender 5.3 with --background --factory-startup --python-exit-code 1.
+Append -- --service for the Breacher's M4, M9 and bayonet. They go to a GLB of their own.
 """
 import sys
 import traceback
@@ -13,18 +14,22 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import blender_weapons as rig
 
 DESERT = '--desert' in sys.argv
-COLLECTION = 'Desert' if DESERT else 'Walnut'
+SERVICE = '--service' in sys.argv
+COLLECTION = 'Desert' if DESERT else 'Service' if SERVICE else 'Walnut'
 
 
-def cut(obj, name, point, normal, limit=None):
+def cut(obj, name, point, normal, limit=None, start=-1, weld=False):
     """Split off a moving part in source space. Cap both sides of the cut."""
     bm = bmesh.new()
     bm.from_mesh(obj.data)
     point, normal = Vector(point), Vector(normal)
     # On the rifle, the grip and stock also intersect the horizontal plane.
     # Restrict the cut to the magazine, which has clearance on both sides.
+    # A slanted plane also needs a start, or it would take the barrel along.
+    def within(x):
+        return start < x and (limit is None or x < limit)
     def inside(v):
-        return limit is None or v.co.x < limit
+        return within(v.co.x)
 
     geom = [v for v in bm.verts if inside(v)]
     geom.extend(e for e in bm.edges if any(inside(v) for v in e.verts))
@@ -42,12 +47,19 @@ def cut(obj, name, point, normal, limit=None):
         remove = []
         for f in work.faces:
             center = f.calc_center_median()
-            detach = (center - point).dot(normal) > 0 and (limit is None or center.x < limit)
+            detach = (center - point).dot(normal) > 0 and within(center.x)
             if moving != detach:
                 remove.append(f)
         bmesh.ops.delete(work, geom=remove, context='FACES')
-        rim = [e for e in work.edges if e.is_boundary and
-               all(abs((v.co-point).dot(normal)) < 2e-6 and inside(v) for v in e.verts)]
+        def seams():
+            return [e for e in work.edges if e.is_boundary and
+                    all(abs((v.co-point).dot(normal)) < 2e-6 and inside(v) for v in e.verts)]
+        rim = seams()
+        if weld:
+            # Texture seams split the outline into open strips, which cannot be capped.
+            verts = list({v for e in rim for v in e.verts})
+            bmesh.ops.remove_doubles(work, verts=verts, dist=1e-5)
+            rim = seams()
         if rim:
             uv = work.loops.layers.uv.active
             sample = rim[0].link_loops[0][uv].uv.copy()
@@ -84,6 +96,11 @@ def load(code, name, grip, scale, width):
     if code == 'P3':
         pieces.append(cut(obj, 'K12_Slide', (0,0,.174), (0,0,1)))
         pieces.append(cut(obj, 'K12_Mag', (.335,0,-.240), (.115,0,-1)))
+    if code == 'A6':
+        pieces.append(cut(obj, 'AR30_Mag', (.0285,0,-.0163), (-.245,0,-.97), .100, -.100, weld=True))
+    if code == 'P6':
+        pieces.append(cut(obj, 'K12_Slide', (0,0,.1695), (0,0,1)))
+        pieces.append(cut(obj, 'K12_Mag', (.310,0,-.2575), (-.057,0,-1), .403))
     align = Matrix(((0,width,0),(-scale,0,0),(0,0,scale))).to_4x4()
     align @= Matrix.Translation(-Vector(grip))
     for p in pieces:
@@ -108,6 +125,10 @@ def main():
             bpy.data.objects.remove(obj,do_unlink=True)
         bpy.data.collections.remove(g)
     sets = [
+        load('A6','AR30',(.178,-.003,.055),.95,.95),
+        load('P6','K12',(.281,0,.157),.34,.366),
+        load('K6','Talon',(.26,0,-.004),.38,.40),
+    ] if SERVICE else [
         load('A3','AR30',(.212,-.009,.078),1.015,1.78),
         load('P3','K12',(.277,0,.157),.34,.366),
         load('K3','Talon',(.26,.001,.013),.38,.67),
@@ -120,9 +141,10 @@ def main():
     sets[2].append(arm)
     bpy.ops.object.select_all(action='DESELECT')
     for hand, pieces in zip(hands, sets):
-        for obj in [hand, *pieces]:
+        # Both sets are held by the hands in armory.glb.
+        for obj in [p for p in pieces if p != arm] if SERVICE else [hand, *pieces]:
             obj.select_set(True)
-    dest = rig.ROOT/'client/src/armory.glb'
+    dest = rig.ROOT/'client/src'/('service.glb' if SERVICE else 'armory.glb')
     result = bpy.ops.export_scene.gltf(filepath=str(dest), export_format='GLB',
         use_selection=True, export_yup=True, export_animations=False, export_vertex_color='ACTIVE',
         export_image_format='JPEG', export_jpeg_quality=92, export_cameras=False)

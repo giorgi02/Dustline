@@ -75,7 +75,7 @@ await run(async () => {
         await page.click('#open-operator', { timeout: 8000 })
         const preview = page.locator('#operator')
         await preview.screenshot({ path: out + 'breacher.png' })
-        for (const choice of ['Walk', 'Run', 'Crouch', 'Stand', 'K-12', 'Talon', 'AR-30']) {
+        for (const choice of ['Walk', 'Run', 'Crouch', 'Stand', 'M9', 'Bayonet', 'M4']) {
           const button = preview.getByRole('button', { name: choice, exact: true })
           await button.click()
           assert.equal(await button.getAttribute('aria-pressed'), 'true')

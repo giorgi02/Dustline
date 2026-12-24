@@ -44,7 +44,10 @@ export class View {
   overlay = new T.Scene()
   cam = new T.PerspectiveCamera(75, 1, 0.04, 200)
   vm = new T.PerspectiveCamera(60, 1, 0.015, 4)
-  models = R.weapons.map((_, slot) => hands(slot))
+  /** The weapons in the hands of each character, by slot. */
+  models = characters.map((_, character) => R.weapons.map((_, slot) => hands(slot, character)))
+  /** The character of the local player. */
+  figure = 0
   grenades = new Grenades()
   tracers = new Tracers()
   piles = new Piles()
@@ -108,7 +111,7 @@ export class View {
     lights(this.overlay, 2.5)
     const rim = new T.DirectionalLight(0xc0deff, 1.25)
     rim.position.set(2, 3, -4)
-    this.overlay.add(...this.models.map((m) => m.root), this.flash, rim)
+    this.overlay.add(...this.models.flat().map((m) => m.root), this.flash, rim)
     for (const mark of this.marks) {
       mark.scale.setScalar(0.034)
       mark.renderOrder = 10
@@ -199,11 +202,12 @@ export class View {
       eye = new T.Vector3().fromArray(e.start),
       end = new T.Vector3().fromArray(e.end)
     if (this.tracers.due(e.actor, e.weapon, now)) {
-      const from = muzzles[e.weapon].clone()
-      const model = this.people[e.actor].find((m) => m?.root.parent)
+      const shown = this.people[e.actor].findIndex((m) => m?.root.parent),
+        model = this.people[e.actor][shown]
+      const from = muzzles[own ? this.figure : Math.max(0, shown)][e.weapon].clone()
       if (own) {
         // The gun has a camera of its own. Find the point of the world that shows at its muzzle.
-        from.applyMatrix4(this.models[e.weapon].root.matrix).project(this.vm).unproject(this.cam)
+        from.applyMatrix4(this.models[this.figure][e.weapon].root.matrix).project(this.vm).unproject(this.cam)
         from.sub(this.cam.position).setLength(0.8).add(this.cam.position)
       } else if (model) model.locate(e.weapon, from)
       else from.copy(eye).setY(eye.y - 0.17)
@@ -380,8 +384,10 @@ export class View {
     r.render(this.scene, cam)
     samples.visible = this.cold = false
     if (!hp) return
-    const { root: g, magazine, slide, arm, hand, hold, load } = this.models[j]
-    for (const m of this.models) m.root.visible = m.root === g
+    const me = history.at(-1)?.players[id]
+    if (me) this.figure = characterOf(me.team, me.figure)
+    const { root: g, magazine, slide, arm, hand, hold, shift, load } = this.models[this.figure][j]
+    for (const m of this.models.flat()) m.root.visible = m.root === g
     if (this.slot !== j) {
       this.slot = j
       this.swap = now
@@ -447,7 +453,7 @@ export class View {
       g.rotation.set(0.028 + kick * 0.086 + pitch, 0.149 + yaw, roll - 0.048)
       // The left hand lives on the rifle and only visits the pistol.
       hand!.visible = j === 0 || reload > 0
-      place(hand!, sample(plan.hand, reload))
+      place(hand!, sample(plan.hand, reload), shift)
       magazine!.matrix.identity()
       if (reload > plan.take && reload < plan.seat) magazine!.matrix.multiplyMatrices(hand!.matrix, hold)
       magazine!.matrix.decompose(magazine!.position, magazine!.quaternion, magazine!.scale)
@@ -456,7 +462,7 @@ export class View {
     this.flash.visible = this.fx && j < 2 && now - this.lastFire < 51
     if (this.flash.visible) {
       g.updateMatrix()
-      this.flash.position.copy(muzzles[j]).applyMatrix4(g.matrix)
+      this.flash.position.copy(muzzles[this.figure][j]).applyMatrix4(g.matrix)
       this.flash.scale.set(0.72, 0.81, 1.52)
       this.flash.rotation.z = now * 0.02
     }

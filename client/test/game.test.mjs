@@ -4,6 +4,7 @@ import WebSocket from 'ws'
 import { once } from 'node:events'
 import { Decoder, join, input, scale } from '../src/protocol.ts'
 import { step, speed, predict, keep, clear, setMap, maps, R } from '../src/physics.ts'
+import { characterOf, weaponName } from '../src/teams.ts'
 import { sample, slash, stab, strikePose } from '../src/melee.ts'
 import { gripOf, palm, progress, reloadPose, reloads, slideAt } from '../src/reload.ts'
 import { Sound } from '../src/audio.ts'
@@ -220,6 +221,12 @@ test('knife animations start and end at rest, stay continuous and fit their cool
       a.forEach((v, i) => assert(Math.abs(v - b[i]) < (i < 3 ? 0.015 : 0.06), t + ' ' + i))
     }
   }
+})
+test('each fighter names weapons of their own and shares the grenades', () => {
+  const names = (character) => R.weapons.map((_, slot) => weaponName(character, slot))
+  assert.deepEqual(names(characterOf(1, 1)), ['M4', 'M9', 'Bayonet', 'Frag', 'Smoke'])
+  assert.deepEqual(names(characterOf(2, 0)), ['AR-30', 'K-12', 'Talon', 'Frag', 'Smoke'])
+  assert.deepEqual([0, 1].map((figure) => characterOf(0, figure)), [0, 1])
 })
 test('reload animations start and end at rest, stay continuous and keep the magazine in the hand', () => {
   for (const [slot, plan] of reloads.entries()) {
