@@ -314,7 +314,9 @@ export function operator(
   let striking = false,
     reloading = false,
     slash = false,
-    clock = 0
+    clock = 0,
+    /** Milliseconds until a hand that has thrown takes up another grenade. */
+    empty = 0
   function strike(kind: boolean) {
     striking = true
     slash = kind
@@ -342,12 +344,18 @@ export function operator(
       for (const { joint, q } of arms[Math.min(slot, 2)]) joint.quaternion.copy(q)
       held.forEach((w, i) => (w.visible = i === slot))
       selected = slot
+      empty = 0
     }
+    if (empty > 0 && (empty -= dt * 1000) <= 0) held[slot].visible = true
     if (striking) {
       clock += dt * 1000
       // A weapon change ends a strike early. Its own arms are already in place then.
       const step = slot >= 2 ? strikePose(slash, clock, slot) : undefined
-      if (slot > 2 && clock > wind) held[slot].visible = false
+      if (slot > 2 && clock > wind && held[slot].visible) {
+        held[slot].visible = false
+        // Longer than the change of weapon after the last grenade takes to arrive.
+        empty = 700
+      }
       if (step)
         arms[2 + step.from].forEach(({ joint, q }, i) =>
           joint.quaternion.slerpQuaternions(q, arms[2 + step.to][i].q, step.mix),

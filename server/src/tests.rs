@@ -82,13 +82,16 @@ fn input_format_and_rejection() {
 #[test]
 fn state_delta_recovery_and_event() {
     let mut g = setup();
+    place(&mut g, 0, [2., 0., 5.]);
+    place(&mut g, 1, [2., 0., 1.]);
+    g.look();
     let mut enc = Encoder::default();
     let f = Frame::new(&g, 6400);
     let b = enc.encode(&f, 0);
     assert_eq!(&b[..2], &[131, 6]);
     assert_eq!(&b[6..14], &[0, 75, 0, 25, 3, 0, 3, 0]);
-    assert_eq!(&b[90..92], &[0, 2]);
-    assert_eq!(enc.encode(&f, 0).len(), 61);
+    assert_eq!(&b[90..93], &[0, 0, 2]);
+    assert_eq!(enc.encode(&f, 0).len(), 62);
     drive(&mut g, 1, 0, 64);
     assert_eq!(enc.encode(&Frame::new(&g, 6400), 0)[1], 6);
     let e = Event {
@@ -648,7 +651,8 @@ fn timer_results_ties_and_restart() {
     assert_eq!(g.remaining, 1);
     g.step();
     let frame = Encoder::default().encode(&Frame::new(&g, 6400), 0);
-    assert_eq!(&frame[91..99], &[2, 0, 0, 0, 0, 1, 1, 0]);
+    // The roster of two ends the packet.
+    assert_eq!(&frame[frame.len() - 25..][..8], &[2, 0, 0, 0, 0, 1, 1, 0]);
     assert_eq!(g.remaining, 512);
     g.leave(1);
     assert!(g.results.as_ref().unwrap()[1].is_some());
@@ -694,7 +698,7 @@ fn teammates_are_spared_and_the_team_scores() {
     g.remaining = 1;
     g.step();
     let frame = Encoder::default().encode(&Frame::new(&g, 6400), 1);
-    assert_eq!(&frame[76..84], &[1, 1, 0, 0, 0, 1, 1, 1]);
+    assert_eq!(&frame[77..85], &[1, 1, 0, 0, 0, 1, 1, 1]);
     g.remaining = 1;
     g.step();
     assert_eq!(g.score, [0, 0]);
@@ -973,7 +977,9 @@ fn smoke_opens_where_it_rests_and_clears() {
     assert!(opened.unwrap()[1] < 0.1);
     let frame = Frame::new(&g, 6400);
     let b = Encoder::default().encode(&frame, 0);
-    assert_eq!([b[90], b[93], b[94]], [1, 2, 0]);
+    // After the header and one or two poses.
+    let n = if g.sees(0, 1) { 90 } else { 75 };
+    assert_eq!([b[n], b[n + 3], b[n + 4]], [1, 2, 0]);
     for _ in 0..R.throw.cloud - 1 {
         g.step()
     }
@@ -1057,4 +1063,320 @@ fn a_gap_or_another_weapon_does_not_throw_a_readied_grenade() {
     assert_eq!((g.events[0].kind, g.events[0].info), (1, 4));
     drive(&mut g, 0, 3, R.throw.wind as u32);
     assert_eq!(g.nades.len(), 1);
+}
+/// Moves sixteen players about at random and compares what they could see with what they were sent.
+/// Returns the late sightings, those of them within 15 m, all sightings and the share of opponents sent.
+fn patrol(map: usize, ping: u16, ticks: u32) -> (u32, u32, u32, f32) {
+    let mut g = seats([0; N]);
+    g.map = map;
+    for id in 0..N {
+        place(&mut g, id, MAPS[map].spawns()[id % MAPS[map].spawns().len()]);
+        g.players[id].as_mut().unwrap().stats.ping = ping
+    }
+    // A client draws itself in the present and the others four ticks behind its latest state.
+    let lag = 5 + (ping as usize * 64).div_ceil(1000);
+    let mut past = std::collections::VecDeque::new();
+    let mut seed = 77u32;
+    let mut roll = |n: u32| {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (seed >> 12) % n
+    };
+    let mut plan = [cmd(0, 0, 2); N];
+    let mut seen = [[true; N]; N];
+    let (mut late, mut near, mut all, mut sent) = (0, 0, 0, 0);
+    for tick in 0..ticks {
+        for id in 0..N {
+            if roll(40) == 0 {
+                plan[id].yaw = roll(628) as f32 / 100. - 3.14;
+                plan[id].flags = [1, 1, 1, 5, 9, 33, 4, 8][roll(8) as usize]
+            }
+            let p = g.players[id].as_mut().unwrap();
+            let jump = if roll(90) == 0 { 16 } else { 0 };
+            assert!(p.enqueue(Input {
+                seq: p.last + 1,
+                flags: plan[id].flags | jump,
+                ..plan[id]
+            }));
+        }
+        g.step();
+        let bodies = g.players.each_ref().map(|p| p.as_ref().unwrap().body);
+        past.push_back((bodies, g.shown()));
+        if past.len() <= lag {
+            continue;
+        }
+        let (then, shown) = past.pop_front().unwrap();
+        sent += shown.iter().map(|m| m.count_ones() - 1).sum::<u32>();
+        for i in (0..N).filter(|i| (i + tick as usize) % 2 == 0) {
+            let o = eye(bodies[i].p, bodies[i].duck);
+            for j in (0..N).filter(|&j| j != i) {
+                let [x, y, z] = then[j].p;
+                let h = height(then[j].duck);
+                let mut last = 0;
+                let visible = [0.1, h / 2., h - 0.1].into_iter().any(|up| {
+                    [[0., 0.], [0.25, 0.], [-0.25, 0.], [0., 0.25], [0., -0.25]]
+                        .into_iter()
+                        .any(|[a, b]| !MAPS[map].blocked(o, [x + a, y + up, z + b], &mut last))
+                });
+                if visible && !seen[i][j] {
+                    all += 1;
+                    if shown[i] >> j & 1 == 0 {
+                        late += 1;
+                        near += (length(sub(then[j].p, o)) < 15.) as u32
+                    }
+                }
+                seen[i][j] = visible
+            }
+        }
+    }
+    (late, near, all, sent as f32 / (ticks as usize * N * (N - 1)) as f32)
+}
+#[test]
+fn nobody_steps_out_of_a_corner_unannounced() {
+    for (map, ping) in [(0, 5), (0, 60), (1, 5), (1, 60)] {
+        let (late, near, all, share) = patrol(map, ping, 1500);
+        // The rest are slivers of a head over a far wall, for a tenth of a second at most.
+        assert!(all > 300 && late * 50 <= all && near == 0, "{late} of {all}, {near} near");
+        assert!(share < 0.5, "{share}")
+    }
+}
+#[test]
+fn health_returns_after_a_calm_while() {
+    let mut g = setup();
+    place(&mut g, 0, [2., 0., 5.]);
+    place(&mut g, 1, [2., 0., 1.]);
+    // At the chest.
+    let hit = |g: &mut Game| {
+        let p = g.players[0].as_mut().unwrap();
+        let shot = cmd(p.last + 1, FIRE, 0);
+        assert!(p.enqueue(Input { pitch: -0.16, ..shot }));
+        g.step()
+    };
+    hit(&mut g);
+    assert_eq!(them(&g).hp, 71);
+    // Shooting does not hold back one's own recovery, a wound does.
+    for _ in 0..R.heal.wait - 1 {
+        g.step()
+    }
+    assert_eq!(them(&g).hp, 71);
+    g.step();
+    assert_eq!(them(&g).hp, 72);
+    for _ in 0..R.heal.every * 5 {
+        g.step()
+    }
+    assert_eq!(them(&g).hp, 77);
+    drive(&mut g, 0, 0, 1);
+    hit(&mut g);
+    let hurt = them(&g).hp;
+    assert_eq!(hurt, 77 - 29);
+    for _ in 0..R.heal.wait - 1 {
+        g.step()
+    }
+    assert_eq!(them(&g).hp, hurt);
+    for _ in 0..R.heal.every * 100 {
+        g.step()
+    }
+    assert_eq!(them(&g).hp, 100);
+}
+/// Eliminates the second player, who stands on the spot, with what they still carry.
+fn fell(g: &mut Game, p: V, ammo: [u8; SLOTS], reserve: [u8; SLOTS]) {
+    place(g, 0, [p[0], 0., p[2] + 4.]);
+    place(g, 1, p);
+    let q = g.players[1].as_mut().unwrap();
+    q.guns.ammo = ammo;
+    q.guns.reserve = reserve;
+    q.hp = 1;
+    drive(g, 0, 0, 30);
+    drive(g, FIRE, 0, 1);
+    assert_eq!(them(g).hp, 0);
+}
+#[test]
+fn the_fallen_leave_their_grenades_and_rounds() {
+    let mut g = setup();
+    fell(&mut g, [2., 0., 1.], [10, 12, 0, 1, 1], [20, 60, 0, 0, 0]);
+    assert_eq!((g.loot.len(), g.loot[0].ammo, g.loot[0].nades), (1, [30, 72], [1, 1]));
+    // It takes a visit to the place, and only as much is taken as fits.
+    let p = g.players[0].as_mut().unwrap();
+    p.guns.reserve = [100, 60, 0, 0, 0];
+    p.guns.ammo[4] = 2;
+    drive(&mut g, 0, 0, 5);
+    assert_eq!(g.loot[0].ammo, [30, 72]);
+    g.players[0].as_mut().unwrap().body.p = [2., 0., 1.8];
+    drive(&mut g, 0, 0, 1);
+    let e = g.events.iter().find(|e| e.kind == 12).unwrap();
+    assert_eq!((e.actor, e.info), (0, 1 | 4));
+    assert_eq!((me(&g).guns.reserve[..2].to_vec(), me(&g).guns.ammo[3..].to_vec()), (vec![120, 60], vec![2, 2]));
+    assert_eq!((g.loot[0].ammo, g.loot[0].nades), ([10, 72], [0, 1]));
+    // Standing on it with full pockets does nothing more.
+    drive(&mut g, 0, 0, 1);
+    assert!(g.events.iter().all(|e| e.kind != 12));
+    // Five seconds after the elimination it is gone.
+    drive(&mut g, 0, 0, R.loot.time as u32 - 9);
+    assert_eq!(g.loot.len(), 1);
+    drive(&mut g, 0, 0, 1);
+    assert!(g.loot.is_empty());
+}
+#[test]
+fn two_grenades_are_thrown_one_after_the_other() {
+    let mut g = setup();
+    place(&mut g, 0, [2., 0., 5.]);
+    g.players[0].as_mut().unwrap().guns.ammo[4] = 2;
+    drive(&mut g, 0, 4, 20);
+    for left in [1, 0] {
+        drive(&mut g, SLASH, 4, 5);
+        drive(&mut g, 0, 4, 40);
+        assert_eq!((me(&g).guns.slot, me(&g).guns.ammo[4]), (4, left));
+    }
+    assert_eq!(g.nades.len(), 2);
+    // A spent player leaves nothing, and an elimination in the air drops to the ground.
+    fell(&mut g, [2., 0., 1.], [0; SLOTS], [0; SLOTS]);
+    assert!(g.loot.is_empty());
+    fell(&mut g, [2., 1.5, 1.], [5, 0, 0, 0, 0], [0; SLOTS]);
+    assert!(g.loot[0].p[1].abs() < 0.001);
+}
+/// The poses in a state packet, by seat, as the bytes after the header.
+fn poses(g: &Game, id: usize) -> Vec<(usize, Vec<u8>)> {
+    let b = Encoder::default().encode(&Frame::new(g, 6400), id);
+    let mask = u16::from_le_bytes([b[10], b[11]]);
+    (0..N).filter(|i| mask >> i & 1 != 0).zip(b[60..].chunks(15).map(Vec::from)).collect()
+}
+/// Two spots with a house between them.
+const APART: [V; 2] = [[-11., 0., -3.], [-11., 0., -19.]];
+#[test]
+fn opponents_behind_walls_are_not_sent() {
+    for (teams, known) in [([0, 0], false), ([1, 2], false), ([1, 1], true)] {
+        let mut g = seats(teams);
+        for id in 0..2 {
+            assert!(MAPS[0].clear(APART[id], R.height));
+            place(&mut g, id, APART[id])
+        }
+        g.players[1].as_mut().unwrap().hp = 40;
+        for _ in 0..20 {
+            g.step()
+        }
+        assert_eq!(poses(&g, 0).len(), 1 + known as usize);
+        if known {
+            // Teammates are always known, health included.
+            assert_eq!(poses(&g, 0)[1].1[13], 40);
+            continue;
+        }
+        // In the open an opponent is sent, but not how hurt they are.
+        g.players[1].as_mut().unwrap().body.p = [-11., 0., -1.];
+        g.step();
+        g.step();
+        assert_eq!(poses(&g, 0)[1].1[13], 1);
+        assert_eq!(poses(&g, 1)[1].1[13], 40);
+        // It takes a moment to forget them again.
+        g.players[1].as_mut().unwrap().body.p = APART[1];
+        g.step();
+        g.step();
+        assert_eq!(poses(&g, 0).len(), 2);
+        for _ in 0..16 {
+            g.step()
+        }
+        assert_eq!(poses(&g, 0).len(), 1);
+    }
+}
+#[test]
+fn effects_do_not_give_away_who_is_out_of_sight() {
+    let mut g = setup();
+    for id in 0..2 {
+        place(&mut g, id, APART[id])
+    }
+    g.players[1].as_mut().unwrap().body.p[0] = -11.4;
+    for _ in 0..20 {
+        g.step()
+    }
+    let told = |g: &mut Game, e: Event| {
+        g.events = vec![e];
+        g.notices()[0].for_seat(0)
+    };
+    let start = eye(them(&g).body.p, false);
+    let step = Event {
+        kind: 4,
+        actor: 1,
+        victim: NONE,
+        start,
+        ..Default::default()
+    };
+    // A step close by is heard, from about there.
+    let e = told(&mut g, step).unwrap();
+    assert_eq!((e.start, e.info & 8), ([-12., 2., -20.], 8));
+    // One far away is not.
+    let far = Event {
+        start: [20., 1.6, 19.],
+        ..step
+    };
+    assert!(told(&mut g, far).is_none());
+    // A shot is, and ends where it did unless that is an unseen player.
+    let shot = Event {
+        kind: 1,
+        end: [3.3, 1.1, 4.7],
+        ..far
+    };
+    let e = told(&mut g, shot).unwrap();
+    assert_eq!((e.start, e.end, e.info), ([20., 2., 20.], shot.end, 8));
+    let e = told(&mut g, Event { actor: 0, victim: 1, ..shot }).unwrap();
+    assert_eq!((e.start, e.end, e.info), (shot.start, shot.end, 0));
+    // In the open nothing is held back.
+    g.players[1].as_mut().unwrap().body.p = [-11., 0., -1.];
+    g.step();
+    g.step();
+    assert_eq!(told(&mut g, step).unwrap().start, start);
+    // Everyone reads about an elimination anywhere, but only roughly where.
+    let mut g = seats([0; 3]);
+    place(&mut g, 0, APART[0]);
+    place(&mut g, 1, APART[1]);
+    place(&mut g, 2, [-14., 0., -18.]);
+    for _ in 0..20 {
+        g.step()
+    }
+    let kill = Event {
+        kind: 7,
+        actor: 1,
+        weapon: 2,
+        victim: 2,
+        info: 2,
+        start: [-11.3, 1.6, -18.],
+        end: [-13.7, 1.3, -18.],
+    };
+    assert_eq!(told(&mut g, kill).unwrap().info, 2 | 8 | 16);
+}
+#[test]
+fn smoke_hides_players_on_the_server_too() {
+    let mut g = setup();
+    place(&mut g, 0, [2., 0., 9.]);
+    place(&mut g, 1, [2., 0., -1.]);
+    let mut cloud = Nade::throw(9, 0, true, [2., 0.06, 4.], &cmd(0, 0, 0), true, [0.; 3]);
+    cloud.open = true;
+    g.nades.push(cloud);
+    let mut hidden = vec![];
+    for _ in 0..R.throw.cloud - 1 {
+        g.step();
+        hidden.push(!g.sees(0, 1))
+    }
+    // Not while it fills or thins out.
+    assert!(!hidden[60] && hidden[100] && hidden[600]);
+    assert!(!hidden[R.throw.cloud as usize - 120]);
+    // A step to the side is enough to look past it.
+    let mut g = setup();
+    place(&mut g, 0, [2., 0., 9.]);
+    place(&mut g, 1, [2., 0., -1.]);
+    cloud.p[0] = 6.5;
+    cloud.age = 200;
+    g.nades.push(cloud);
+    for _ in 0..40 {
+        g.step()
+    }
+    assert!(g.sees(0, 1));
+}
+#[test]
+fn a_grenade_is_sent_once_it_comes_into_sight() {
+    let mut g = setup();
+    place(&mut g, 0, APART[1]);
+    place(&mut g, 1, APART[0]);
+    drive(&mut g, 0, 3, 20);
+    drive(&mut g, FIRE, 3, 1);
+    drive(&mut g, 0, 3, R.throw.wind as u32 + 1);
+    // Thrown away from the house on its far side.
+    assert_eq!((g.nades.len(), g.nades[0].seen), (1, 1));
 }

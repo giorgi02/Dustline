@@ -16,7 +16,7 @@ import { loadArmory, loadCharacters } from './models.ts'
 import { half, seats, sides } from './teams.ts'
 import { setupPreview } from './preview.ts'
 import { Sound, cues, voice } from './audio.ts'
-import { $, text, prefs, options, hud, feedback } from './ui.ts'
+import { $, text, prefs, options, hud, feedback, gain } from './ui.ts'
 
 const canvas = $('arena') as HTMLCanvasElement,
   nick = $('nick') as HTMLInputElement,
@@ -333,7 +333,7 @@ function fixed() {
   if (action) {
     const slash = action === 1 && (gun.slot > 2 ? gun.prime === 2 : slashes(gun.slot, cmd.flags))
     sound.play(action, action === 1 ? voice(gun.slot, slash) : gun.slot, undefined, id)
-    if (action === 1 && gun.slot >= 2) view!.strike = { slash, time: clock() }
+    if (action === 1 && gun.slot >= 2) view!.strike = { slash, time: clock(), slot: gun.slot }
     else if (action === 1) view!.lastFire = clock()
   }
   return true
@@ -373,8 +373,9 @@ function reconcile(s: Snapshot) {
     at = s.tick - 4
   }
   state = s
-  // A reload ends with its player or the round.
-  for (let i = 0; i < seats; i++) if (s.results || !s.players[i]?.hp) sound.hush(i)
+  // A reload ends with its player or the round. Players out of sight are missing here but may go on.
+  for (let i = 0; i < seats; i++)
+    if (s.results || s.players[i]?.hp === 0 || !s.scores.some((p) => p.id === i)) sound.hush(i)
   snaps++
   received = clock()
   history.push(s)
@@ -460,7 +461,9 @@ function start(name: string, side: number) {
       const cut = e.kind === 7,
         at = cues[e.kind]
       if (e.kind === 8) view!.blast(e.end)
-      if (at) sound.play(at, 0, e.end)
+      if (e.victim !== 255 && e.info & 2) sound.hush(e.victim)
+      if (e.kind === 12 && e.actor === id) gain(e.info)
+      if (at) sound.play(at, 0, e.kind === 12 && e.actor === id ? undefined : e.end)
       else if (cut) sound.play(e.victim === 255 ? 12 : 11, 0, e.end)
       else if (e.kind !== 9 && (e.actor !== id || e.kind >= 4))
         sound.play(e.kind, e.kind === 1 ? voice(e.weapon, !!(e.info & 4)) : e.weapon, e.actor === id ? undefined : e.start, e.actor)

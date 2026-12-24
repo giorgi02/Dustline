@@ -24,7 +24,7 @@ Input bits 0 through 9 mean forward, back, left, right, jump, duck, walk, primar
 | 132 Effect | 18 | u8 kind, u8 actor, u8 weapon, u8 victim or 255 for none, u8 info, 3 × i16 origin cm, 3 × i16 endpoint cm |
 | 255 Refused | 2 | u8 reason, 1 invalid nickname or side, 2 room full, 3 team full |
 
-Effects are 1 shot or knife strike, 2 reload, 3 switch, 4 step, 5 jump, 6 land, 7 knife contact, 8 explosion, 9 explosion damage, 10 grenade bounce and 11 smoke opening. For a shot, info bit 0 denotes head contact, bit 1 elimination and bit 2 a knife slash instead of a stab. The endpoint is the first surface, victim intersection or maximum range. A knife strike is sent at the click without a victim. If the blade then touches an opponent or a wall, a contact follows with the same info bits, the victim or 255 for a wall, and the point it touched. A throw is effect 1 as well, sent at the release of the button, with bit 2 for a lob and no victim. An explosion sends one effect 8 with its position at both points, then one effect 9 per player hurt, from the explosion to the closest exposed part of the body, with bit 1 for an elimination. Actor and victim are the same when throwers hurt themselves. Effects 10 and 11 carry the position of the grenade at both points. Endpoints of effects 2 to 6 are unused. Death, ammo and scores remain recoverable from state even if a slow receiver misses an effect.
+Effects are 1 shot or knife strike, 2 reload, 3 switch, 4 step, 5 jump, 6 land, 7 knife contact, 8 explosion, 9 explosion damage, 10 grenade bounce, 11 smoke opening and 12 pickup. For a shot, info bit 0 denotes head contact, bit 1 elimination and bit 2 a knife slash instead of a stab. The endpoint is the first surface, victim intersection or maximum range. A knife strike is sent at the click without a victim. If the blade then touches an opponent or a wall, a contact follows with the same info bits, the victim or 255 for a wall, and the point it touched. A throw is effect 1 as well, sent at the release of the button, with bit 2 for a lob and no victim. An explosion sends one effect 8 with its position at both points, then one effect 9 per player hurt, from the explosion to the closest exposed part of the body, with bit 1 for an elimination. Actor and victim are the same when throwers hurt themselves. Effects 10 and 11 carry the position of the grenade at both points, and effect 12 that of the loot, with info bits 0 to 3 for grenades, smokes, rifle rounds and pistol rounds taken. Info bit 3 of effects 1 to 7 marks a start that is only roughly known, and bit 4 such an end. Both are rounded to a grid of 2 m because the player there is out of the recipient's sight. Endpoints of effects 2 to 6 are unused. Death, ammo and scores remain recoverable from state even if a slow receiver misses an effect.
 
 ## State layout
 
@@ -35,7 +35,7 @@ Effects are 1 shot or knife strike, 2 reload, 3 switch, 4 step, 5 jump, 6 land, 
 | 2 | u32 | Simulation tick |
 | 6 | u16 | Ticks remaining in this phase |
 | 8 | u16 | Measured simulation Hz × 100 |
-| 10 | u16 | Active slot mask |
+| 10 | u16 | Mask of the players this recipient is told about |
 | 12 | u16 | Changed slot mask |
 | 14 | u32 | Last consumed or retired input sequence for recipient |
 | 18 | 3 × f32 | Recipient's feet X Y Z |
@@ -47,11 +47,13 @@ Effects are 1 shot or knife strike, 2 reload, 3 switch, 4 step, 5 jump, 6 land, 
 | 54 | u8 | Respawn remaining |
 | 55 | f32 | Recoil in radians |
 | 59 | u8 | Grenade held ready: 0 none, 1 far, 2 a lob |
-| 60 | variable | Changed poses, grenades, then optional roster |
+| 60 | variable | Changed poses, grenades, loot, then optional roster |
 
-Read one 15-byte pose for each set changed bit in increasing slot order. Its fields are u16 life serial (0 for a player who joined during the results and has not spawned yet), 3 × i16 XYZ in centimetres, i16 yaw, i16 pitch, u8 flags (bit 0 duck, bit 1 grounded, bits 2–3 team, 0 in the free-for-all, bit 4 the fighter drawn for this life in the free-for-all, 0 C2 or 1 C4, and always 0 in a team), u8 health, u8 equipped weapon. Remove slots absent from the active mask. Retain other unchanged poses. The recipient uses the exact floats in the header to replay unacknowledged commands.
+Read one 15-byte pose for each set changed bit in increasing slot order. Its fields are u16 life serial (0 for a player who joined during the results and has not spawned yet), 3 × i16 XYZ in centimetres, i16 yaw, i16 pitch, u8 flags (bit 0 duck, bit 1 grounded, bits 2–3 team, 0 in the free-for-all, bit 4 the fighter drawn for this life in the free-for-all, 0 C2 or 1 C4, and always 0 in a team), u8 health, u8 equipped weapon. The health of an opponent is only 1 or 0, alive or eliminated. Remove slots absent from the mask. Opponents out of sight are absent, so only the roster lists everyone. Retain other unchanged poses. The recipient uses the exact floats in the header to replay unacknowledged commands.
 
-After the poses read a u8 count of grenades and that many 10-byte rows, complete in every state. Each contains u16 serial, u8 kind (0 fragmentation or 1 smoke in flight, 2 an open cloud), u8 age in units of 4 ticks since the throw or the opening, and 3 × i16 XYZ in centimetres.
+After the poses read a u8 count of grenades and that many 10-byte rows, complete in every state except for grenades in flight that the recipient has not had in sight. Each contains u16 serial, u8 kind (0 fragmentation or 1 smoke in flight, 2 an open cloud), u8 age in units of 4 ticks since the throw or the opening, and 3 × i16 XYZ in centimetres.
+
+Then read a u8 count of loot and that many 9-byte rows. Each contains u16 serial, u8 contents (bits 0–1 grenades, bits 2–3 smokes, bit 4 rifle rounds, bit 5 pistol rounds) and 3 × i16 XYZ in centimetres.
 
 When flag bit 2 is set, replace the roster. Read u8 row count, 2 × u16 team eliminations (zero in the free-for-all) and then that many rows in official rank order. Each contains u8 slot, u8 rank, u8 team, u16 kills, u16 deaths, u16 ping in whole milliseconds, u8 name length and that many bytes of UTF-8. In results the rows are frozen at the round boundary and can differ from current membership.
 

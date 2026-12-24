@@ -77,8 +77,12 @@ pub struct Frame {
     active: u16,
     poses: [Pose; N],
     own: [Local; N],
-    /// Grenades and clouds in the air, encoded.
-    nades: Vec<u8>,
+    /// The players each recipient is told about.
+    shown: [u16; N],
+    /// Grenades and clouds in the air, encoded, with the seats that receive them.
+    nades: Vec<(u16, Vec<u8>)>,
+    /// What eliminated players left behind, encoded.
+    loot: Vec<u8>,
     roster: Vec<u8>,
     pub rate: u16,
 }
@@ -90,6 +94,7 @@ impl Frame {
             results: g.results.is_some(),
             map: g.map as u8,
             rate,
+            shown: g.shown(),
             ..Default::default()
         };
         for (i, p) in g.players.iter().enumerate() {
@@ -117,12 +122,20 @@ impl Frame {
                 },
             };
         }
-        f.nades.push(g.nades.len() as u8);
         for n in &g.nades {
-            f.nades.extend(n.id.to_le_bytes());
-            f.nades.push(if n.open { 2 } else { n.smoke as u8 });
-            f.nades.push((n.age / 4).min(255) as u8);
-            coord(&mut f.nades, n.p)
+            let mut row = n.id.to_le_bytes().to_vec();
+            row.push(if n.open { 2 } else { n.smoke as u8 });
+            row.push((n.age / 4).min(255) as u8);
+            coord(&mut row, n.p);
+            f.nades.push((n.seen, row))
+        }
+        f.loot.push(g.loot.len() as u8);
+        for l in &g.loot {
+            f.loot.extend(l.id.to_le_bytes());
+            let [frag, smoke] = l.nades;
+            let [rifle, pistol] = l.ammo.map(|n| (n > 0) as u8);
+            f.loot.push(frag | smoke << 2 | rifle << 4 | pistol << 5);
+            coord(&mut f.loot, l.p)
         }
         let live = g.players.each_ref().map(|p| p.as_ref().map(|p| &p.stats));
         let scores = match &g.results {
@@ -165,19 +178,32 @@ impl Encoder {
             self.full = f.tick
         }
         let scores = full || self.roster != f.roster;
+        let shown = f.active & f.shown[id];
+        // Opponents are only told apart as alive or eliminated, not by their health.
+        let mut poses = f.poses;
+        let team = |p: &Pose| p.flags >> 2 & 3;
+        let mine = team(&poses[id]);
+        for (i, p) in poses.iter_mut().enumerate() {
+            if i != id && (mine == 0 || team(p) != mine) {
+                p.hp = p.hp.min(1)
+            }
+        }
         let mut changed = 0u16;
         for i in 0..N {
-            if f.active & (1 << i) != 0
-                && (full || self.active & (1 << i) == 0 || self.last[i] != f.poses[i])
+            if shown & (1 << i) != 0
+                && (full || self.active & (1 << i) == 0 || self.last[i] != poses[i])
             {
                 changed |= 1 << i
             }
         }
-        self.active = f.active;
-        self.last = f.poses;
+        self.active = shown;
+        self.last = poses;
         let me = f.own[id];
         let mut b = Vec::with_capacity(
-            70 + f.nades.len() + changed.count_ones() as usize * 15 + if scores { f.roster.len() } else { 0 },
+            71 + f.nades.len() * 10
+                + f.loot.len()
+                + changed.count_ones() as usize * 15
+                + if scores { f.roster.len() } else { 0 },
         );
         b.extend([
             131,
@@ -191,7 +217,7 @@ impl Encoder {
         b.extend(f.tick.to_le_bytes());
         b.extend(f.time.to_le_bytes());
         b.extend(f.rate.to_le_bytes());
-        b.extend(f.active.to_le_bytes());
+        b.extend(shown.to_le_bytes());
         b.extend(changed.to_le_bytes());
         b.extend(me.seq.to_le_bytes());
         for a in me.body.p.into_iter().chain(me.body.v) {
@@ -201,7 +227,7 @@ impl Encoder {
         b.extend(me.guns.reserve);
         b.extend([me.guns.delay, me.guns.reload, me.respawn, me.guns.prime]);
         b.extend(me.guns.recoil.to_le_bytes());
-        for (i, p) in f.poses.iter().enumerate() {
+        for (i, p) in poses.iter().enumerate() {
             if changed & (1 << i) == 0 {
                 continue;
             }
@@ -211,7 +237,10 @@ impl Encoder {
             }
             b.extend([p.flags, p.hp, p.slot])
         }
-        b.extend(&f.nades);
+        let nades = || f.nades.iter().filter(|n| n.0 >> id & 1 != 0);
+        b.push(nades().count() as u8);
+        nades().for_each(|n| b.extend(&n.1));
+        b.extend(&f.loot);
         if scores {
             self.roster.clone_from(&f.roster);
             b.extend(&f.roster)

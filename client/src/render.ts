@@ -3,6 +3,7 @@ import { town } from './town.ts'
 import { lights } from './geometry.ts'
 import { hands, place, soldier } from './models.ts'
 import { Grenades } from './grenades.ts'
+import { Piles } from './loot.ts'
 import { muzzles, Tracers } from './tracers.ts'
 import { cocked, lob, sample, slash, stab, throwing, toss, wind } from './melee.ts'
 import { progress, reloads, slideAt } from './reload.ts'
@@ -46,6 +47,7 @@ export class View {
   models = R.weapons.map((_, slot) => hands(slot))
   grenades = new Grenades()
   tracers = new Tracers()
+  piles = new Piles()
   /** Each seat keeps the models it has shown, built when a player first needs one. */
   people = Array.from({ length: seats }, (): (Soldier | undefined)[] => characters.map(() => undefined))
   badge = marker()
@@ -66,7 +68,7 @@ export class View {
   cursor = 0
   lastFire = -1
   /** The latest knife attack or throw of the local player. */
-  strike = { slash: false, time: -1000 }
+  strike = { slash: false, time: -1000, slot: 2 }
   /** When the local player last readied a grenade. */
   readied = -1000
   /** When each remote player last began a reload that nothing has cut short. */
@@ -112,7 +114,7 @@ export class View {
       mark.renderOrder = 10
       mark.visible = false
     }
-    this.scene.add(...this.effects.map((p) => p.mesh), ...this.marks, this.grenades.root, this.tracers.root)
+    this.scene.add(...this.effects.map((p) => p.mesh), ...this.marks, this.grenades.root, this.tracers.root, this.piles.root)
   }
   /** Shows the map a state packet names. The static shadows are drawn again for it. */
   map(index: number) {
@@ -221,7 +223,7 @@ export class View {
         this.jolt = { time: performance.now(), side: side < 0 ? -1 : 1 }
       } else {
         if (e.victim !== 255) for (const model of this.people[e.victim]) model?.flinch()
-        if (this.fx) this.burst(e)
+        if (this.fx && !(e.info & 16)) this.burst(e)
       }
       return
     }
@@ -229,7 +231,8 @@ export class View {
       for (const model of this.people[e.actor]) model?.strike(!!(e.info & 4))
     if (!this.fx || e.kind !== 1 || e.weapon >= 2) return
     this.gunfire(e, own)
-    for (let i = own ? 1 : 0; i <= 3; i++) {
+    // Nothing flashes or bursts where the place is only roughly known.
+    for (let i = own || e.info & 8 ? 1 : 0; i <= (e.info & 16 ? 0 : 3); i++) {
       const f = this.effects[this.cursor++ % this.effects.length]
       f.time = performance.now() + (i === 0 ? 58 : 190)
       f.fade = 75
@@ -260,13 +263,14 @@ export class View {
     }
     const t = a.tick === b.tick ? 1 : Math.max(0, Math.min(1, (at - a.tick) / (b.tick - a.tick)))
     this.grenades.update(a, b, t, at, this.cam.position, now, dt)
+    this.piles.update(b.loot, now)
     const team = b.players[id]?.team || 0
     this.badge.color.set(sides[team].color)
     for (let i = 0; i < seats; i++) {
       const next = b.players[i],
         kind = next?.life && i !== id ? characterOf(next.team, next.figure) : -1
       this.marks[i].visible = false
-      if (!next?.hp) this.reloading[i] = -Infinity
+      if (next && !next.hp) this.reloading[i] = -Infinity
       // A seat changes character with its team or, in the free-for-all, with a new life.
       this.people[i].forEach((other, k) => {
         if (!other || k === kind) return
@@ -389,6 +393,10 @@ export class View {
     const reload = progress(gun.reload, R.weapons[j].reload, lead)
     if (slide)
       slide.position.z = Math.max(slideAt(reload, !gun.ammo[j]), 0.045 * Math.sin(Math.PI * kick))
+    // After a throw the hand comes back up with the next grenade, if there is one.
+    const next = this.strike.time + (R.weapons[j].interval * 1000) / R.hz
+    const thrown = !!load && this.strike.slot === j && now < next
+    if (load && this.strike.slot === j && !thrown) this.swap = Math.max(this.swap, next)
     const change = Math.max(0, 1 - (now - this.swap) / 255)
     const swayX = Math.sin(this.bob) * run * 0.0013,
       swayY = Math.cos(this.bob * 2) * run * 0.0008
@@ -396,7 +404,7 @@ export class View {
       const since = now - this.strike.time
       const [far, near] = load ? [toss, lob] : [stab, slash]
       // A grenade rests in the hand, is drawn back while the button is held and then thrown.
-      const full = load && gun.ammo[j] > 0,
+      const full = load && gun.ammo[j] > 0 && !thrown,
         second = full ? gun.prime === 2 : this.strike.slash
       const time = !load
         ? since

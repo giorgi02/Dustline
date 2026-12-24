@@ -31,6 +31,15 @@
     "fuse": 102,
     "cloud": 768
   },
+  "heal": {
+    "wait": 320,
+    "every": 6
+  },
+  "loot": {
+    "time": 320,
+    "reach": 1.1,
+    "nades": 2
+  },
   "slash": {
     "damage": 45,
     "interval": 30,

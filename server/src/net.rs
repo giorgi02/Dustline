@@ -1,4 +1,4 @@
-use crate::{game::*, protocol::*, world::MAPS};
+use crate::{game::*, protocol::*, sight::Notice, world::MAPS};
 use axum::{
     Router,
     extract::{
@@ -28,7 +28,7 @@ include!(concat!(env!("OUT_DIR"), "/assets.rs"));
 struct Room {
     game: Arc<Mutex<Game>>,
     frames: watch::Sender<Arc<Frame>>,
-    effects: broadcast::Sender<axum::body::Bytes>,
+    effects: broadcast::Sender<Notice>,
     stop: watch::Sender<bool>,
     limit: Arc<Semaphore>,
     fps: u32,
@@ -61,12 +61,12 @@ fn simulate(room: Room) {
             let mut g = room.game.lock().unwrap();
             g.step();
             // Copy the batch out of the lock before waking any network tasks.
-            let batch = g.events.clone();
+            let batch = g.notices();
             let frame = (publish && g.count() > 0).then(|| Arc::new(Frame::new(&g, rate)));
             (batch, frame)
         };
-        for e in &effects {
-            let _ = room.effects.send(event(e).into());
+        for e in effects {
+            let _ = room.effects.send(e);
         }
         if let Some(frame) = frame {
             room.frames.send_replace(frame);
@@ -154,7 +154,11 @@ async fn session(mut ws: WebSocket, host: Host) -> Option<()> {
                 send(&mut ws, encoder.encode(&f, id)).await?;
             },
             fx = effects.recv() => match fx {
-                Ok(b) => send(&mut ws, b).await?,
+                Ok(notice) => {
+                    if let Some(e) = notice.for_seat(id) {
+                        send(&mut ws, event(&e)).await?
+                    }
+                },
                 Err(broadcast::error::RecvError::Lagged(_)) => effects = r.effects.subscribe(),
                 Err(_) => break
             },

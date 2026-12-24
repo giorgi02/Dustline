@@ -210,6 +210,14 @@ export function hiss(rate: number) {
   )
   return level(out, 0.34, rate)
 }
+/** Rounds and gear being picked up. */
+export function pickup(rate: number) {
+  const out = new Float32Array(Math.floor(0.2 * rate))
+  clack(out, rate, 0, 520, 0.018, 0.7)
+  clack(out, rate, 0.05, 1750, 0.013, 0.5)
+  clack(out, rate, 0.085, 2300, 0.016, 0.6)
+  return level(out, 0.26, rate)
+}
 /** The pin coming out. */
 export function pin(rate: number) {
   const out = new Float32Array(Math.floor(0.14 * rate))

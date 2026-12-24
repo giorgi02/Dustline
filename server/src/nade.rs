@@ -11,6 +11,8 @@ pub struct Nade {
     /// Ticks since the throw, or since the cloud opened.
     pub age: u16,
     pub p: V,
+    /// Seats that have had it in sight.
+    pub seen: u16,
     v: V,
 }
 /// What a grenade did in a tick.
@@ -35,6 +37,7 @@ impl Nade {
             open: false,
             age: 0,
             p,
+            seen: 0,
             v: std::array::from_fn(|i| d[i] * speed + own[i] * 0.6),
         }
     }

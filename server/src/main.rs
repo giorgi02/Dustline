@@ -1,7 +1,9 @@
 mod game;
+mod loot;
 mod nade;
 mod net;
 mod protocol;
+mod sight;
 #[cfg(test)]
 mod tests;
 mod world;

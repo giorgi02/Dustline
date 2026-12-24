@@ -25,6 +25,22 @@ pub struct Rules {
     pub slash: Slash,
     pub blade: Blade,
     pub throw: Throw,
+    pub heal: Heal,
+    pub loot: Bounty,
+}
+/// Health returns after `wait` ticks without a wound, one point in every `every` ticks.
+#[derive(Deserialize)]
+pub struct Heal {
+    pub wait: u32,
+    pub every: u32,
+}
+/// How long the belongings of the eliminated last, how close they are picked up from and how many
+/// grenades of a kind a player can carry.
+#[derive(Deserialize)]
+pub struct Bounty {
+    pub time: u16,
+    pub reach: f32,
+    pub nades: u8,
 }
 /// Both grenades fly alike. For the smoke, the weapon's range is the radius of its cloud.
 #[derive(Deserialize)]
@@ -158,6 +174,20 @@ impl Map {
             t = t.min(ray(o, d, [x, y, z], [a, b, c]))
         }
         t
+    }
+    /// Whether a box stands between two points. `last` is the box that did so before, which often does again.
+    pub fn blocked(&self, a: V, b: V, last: &mut usize) -> bool {
+        let d = sub(b, a);
+        let hit = |i: usize| {
+            let (_, x, y, z, u, v, w) = self.boxes[i];
+            ray(a, d, [x, y, z], [u, v, w]) < 1.
+        };
+        if hit(*last) {
+            return true;
+        }
+        let found = (0..self.boxes.len()).find(|&i| hit(i));
+        *last = found.unwrap_or(*last);
+        found.is_some()
     }
     /// Whether a small object of radius `r` would touch the ground or a box.
     pub fn solid(&self, [x, y, z]: V, r: f32) -> bool {

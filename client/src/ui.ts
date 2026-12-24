@@ -172,7 +172,7 @@ export function hud(s: Snapshot, id: number, g: Gun, tab: boolean) {
   // A thrown grenade is struck off until the next life.
   markup(
     'nades',
-    [3, 4].map((i) => '<span' + (g.ammo[i] ? '' : ' class="off"') + '><kbd>' + (i + 1) + '</kbd>' + R.weapons[i].name + '</span>').join(''),
+    [3, 4].map((i) => '<span' + (g.ammo[i] ? '' : ' class="off"') + '><kbd>' + (i + 1) + '</kbd>' + R.weapons[i].name + (g.ammo[i] > 1 ? ' ×' + g.ammo[i] : '') + '</span>').join(''),
   )
   markup('health','<small>✚</small> ' + me.hp)
   text(
@@ -247,6 +247,16 @@ export function hud(s: Snapshot, id: number, g: Gun, tab: boolean) {
 }
 function flash(id: string, ms: number) {
   $(id).animate([{ opacity: 1 }, { opacity: 0 }], { duration: ms })
+}
+/** Lights up what a pickup has filled: the grenades, then the rounds of the rifle and the pistol. */
+export function gain(info: number) {
+  const light = (el: Element) =>
+    el.animate([{ background: '#ffc039', color: '#121313' }, {}], { duration: 700, easing: 'ease-in' })
+  // The next state redraws the counters, so wait for it.
+  setTimeout(() => {
+    for (const i of [0, 1]) if (info & (1 << i)) light($('nades').children[i])
+    if (info & 12) light($('ammo'))
+  }, 40)
 }
 export function feedback(e: Shot, s: Snapshot, id: number, yaw: number) {
   if (![1, 7, 9].includes(e.kind) || e.victim === 255) return

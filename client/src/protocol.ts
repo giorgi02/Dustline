@@ -9,6 +9,7 @@ export type Pose = {
   pitch: number
   duck: boolean
   ground: boolean
+  /** For an opponent only 1 or 0, alive or eliminated. */
   hp: number
   slot: number
   team: number
@@ -29,6 +30,7 @@ export type Shot = {
   actor: number
   weapon: number
   victim: number
+  /** Bits 3 and 4 mark a start and an end that are only roughly known, near a player out of sight. */
   info: number
   start: Vec
   end: Vec
@@ -53,6 +55,8 @@ export type Nade = {
   age: number
   p: Vec
 }
+/** What an eliminated player left behind: grenades of each kind and whether there are any rounds. */
+export type Loot = { id: number; frag: number; smoke: number; ammo: boolean; p: Vec }
 /** Side 0 joins the free-for-all room, 1 and 2 join a team in the other room. */
 export function join(name: string, side = 0) {
   return new Uint8Array([1, side, ...new TextEncoder().encode(name)])
@@ -69,6 +73,7 @@ export function input(i: Input) {
 }
 const decoder = new TextDecoder()
 export class Decoder {
+  /** Players the server tells about. Opponents out of sight are missing. */
   players: (Pose | undefined)[] = new Array(16)
   scores: Score[] = []
   teams = [0, 0]
@@ -139,6 +144,12 @@ export class Decoder {
     }
     const nades: Nade[] = []
     for (let k = byte(); k > 0; k--) nades.push({ id: u16(), kind: byte(), age: byte() * 4, p: vector() })
+    const loot: Loot[] = []
+    for (let k = byte(); k > 0; k--) {
+      const id = u16(),
+        what = byte()
+      loot.push({ id, frag: what & 3, smoke: (what >> 2) & 3, ammo: what > 15, p: vector() })
+    }
     if (flags & 4) {
       const scores: Score[] = []
       let k = byte()
@@ -182,6 +193,7 @@ export class Decoder {
       recoil,
       players,
       nades,
+      loot,
       scores: this.scores,
       teams: this.teams,
     } as const

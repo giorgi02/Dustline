@@ -1,12 +1,12 @@
 import type { Vec } from './protocol.ts'
-import { blast, bounce, hiss, shot, swing, footstep, handling, impact, pin } from './synth.ts'
+import { blast, bounce, hiss, shot, swing, footstep, handling, impact, pickup, pin } from './synth.ts'
 import { reloads } from './reload.ts'
 import { R } from './physics.ts'
 
 /** The attack sound of a weapon. The secondary attack of the knife has its own. */
 export const voice = (slot: number, second: boolean) => (slot > 2 ? 4 : slot + (second ? 1 : 0))
 /** The cues of the effects that sound at a point in the world. */
-export const cues: Record<number, number> = { 8: 13, 10: 14, 11: 15 }
+export const cues: Record<number, number> = { 8: 13, 10: 14, 11: 15, 12: 17 }
 export class Sound {
   ctx?: AudioContext
   master?: GainNode
@@ -72,8 +72,8 @@ export class Sound {
     }
     // The knife in a body, then on a wall.
     for (const wall of [0, 1]) this.buffers[11 + wall] = takes(1, () => impact(c.sampleRate, !!wall))[0]
-    // An explosion, a grenade that bounces, one that lets out its smoke and the pin.
-    for (const [i, render] of [blast, bounce, hiss, pin].entries())
+    // An explosion, a grenade that bounces, one that lets out its smoke, the pin and a pickup.
+    for (const [i, render] of [blast, bounce, hiss, pin, pickup].entries())
       this.buffers[13 + i] = takes(1, () => render(c.sampleRate))[0]
   }
   volume(v: number) {

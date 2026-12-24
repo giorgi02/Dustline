@@ -162,14 +162,18 @@ test('grenades are thrown once, and a spent one cannot be drawn', () => {
   assert.equal(keep(128, 0, { ...gun, slot: 3, delay: 5 }, 3), 128)
 })
 test('grenades in a state packet', () => {
-  const packet = new Uint8Array(60 + 1 + 20)
+  const packet = new Uint8Array(60 + 1 + 20 + 1 + 9)
   const d = new DataView(packet.buffer)
   packet[0] = 131
   packet[60] = 2
   packet.set([7, 1, 1, 20], 61)
   for (const [i, v] of [150, 7, -2000].entries()) d.setInt16(65 + i * 2, v, true)
   packet.set([8, 0, 2, 192], 71)
-  const { nades } = new Decoder().read(packet.buffer)
+  // Then two smokes and rounds left on the ground.
+  packet.set([1, 5, 0, 24], 81)
+  d.setInt16(85, 300, true)
+  const { nades, loot } = new Decoder().read(packet.buffer)
+  assert.deepEqual(loot, [{ id: 5, frag: 0, smoke: 2, ammo: true, p: [3, 0, 0] }])
   assert.deepEqual(nades, [
     { id: 263, kind: 1, age: 80, p: [1.5, 0.07, -20] },
     { id: 8, kind: 2, age: 768, p: [0, 0, 0] },
@@ -306,12 +310,15 @@ test(
         await sleep(140)
         const first = clients[0],
           s = first.state
-        assert.equal(s.players.filter(Boolean).length, 16)
+        // The roster lists everyone, but opponents out of sight are not sent.
+        assert.equal(s.scores.length, 16)
+        for (const c of clients) assert(c.state.players[c.id])
         assert(first.full > 0 && s.scores.every((row) => row.rank === 1))
         assert.equal(s.map, 0)
         // Everyone sees the same fighters. Sixteen draws of one kind have a chance of 1 in 32768.
-        const figures = s.players.map((p) => p.figure)
-        assert.deepEqual(clients[1].state.players.map((p) => p.figure), figures)
+        const figures = []
+        for (const c of clients) figures[c.id] = c.state.players[c.id].figure
+        for (const c of clients) c.state.players.forEach((p, i) => assert(!p || p.figure === figures[i]))
         assert.deepEqual([...new Set(figures)].sort(), [0, 1])
         const rejected = new WebSocket(url)
         await once(rejected, 'open')
@@ -364,8 +371,10 @@ test('team room is separate, holds eight a side and reports both teams', { timeo
       assert.deepEqual(s.teams, [0, 0])
       for (const row of s.scores) {
         assert.equal(row.team, 1 + (Number(row.name.slice(4)) % 2))
-        assert.equal(s.players[row.id].team, row.team)
-        assert(s.players[row.id].ground)
+        // Teammates are always sent.
+        const pose = s.players[row.id]
+        assert(pose || row.team !== teams[1].state.players[teams[1].id].team)
+        if (pose) assert.deepEqual([pose.team, pose.ground], [row.team, true])
       }
       assert.equal(free[0].state.scores.length, 2)
       assert(free[0].state.scores.every((row) => row.team === 0))

@@ -1,4 +1,4 @@
-use crate::{nade::*, world::*};
+use crate::{loot::Loot, nade::*, sight::Sight, world::*};
 use std::{collections::VecDeque, f32::consts::FRAC_PI_2, sync::Arc};
 
 pub const N: usize = 16;
@@ -149,6 +149,8 @@ pub struct Player {
     pub body: Body,
     pub guns: Guns,
     pub hp: u8,
+    /// The tick of the last wound.
+    pub hurt: u32,
     pub wake: u32,
     pub input: Input,
     pub life: u16,
@@ -218,7 +220,10 @@ pub struct Game {
     /// Index into MAPS. The next map loads when a new round starts.
     pub map: usize,
     pub nades: Vec<Nade>,
-    serial: u16,
+    pub loot: Vec<Loot>,
+    pub sight: Sight,
+    /// Numbers lives, grenades and loot.
+    pub serial: u16,
     /// State of the random generator. Must not be zero.
     pub seed: u32,
 }
@@ -234,6 +239,8 @@ impl Default for Game {
             score: [0; 2],
             map: 0,
             nades: vec![],
+            loot: vec![],
+            sight: Sight::default(),
             serial: 0,
             seed: 0x97acde43,
         }
@@ -314,7 +321,8 @@ impl Game {
         if self.count() == 0 {
             self.remaining = ROUND;
             self.results = None;
-            self.score = [0; 2]
+            self.score = [0; 2];
+            self.loot.clear()
         }
     }
     fn spawn(&mut self, id: usize, home: f32) {
@@ -383,6 +391,10 @@ impl Game {
         p.toss = None;
     }
     pub fn step(&mut self) {
+        self.advance();
+        self.look()
+    }
+    fn advance(&mut self) {
         self.tick = self.tick.wrapping_add(1);
         self.events.clear();
         if self.count() == 0 {
@@ -412,7 +424,8 @@ impl Game {
                         .map(|p| p.as_ref().map(|p| p.stats.clone())),
                 );
                 self.remaining = BREAK;
-                self.nades.clear()
+                self.nades.clear();
+                self.loot.clear()
             }
             return;
         }
@@ -447,6 +460,10 @@ impl Game {
                     }
                 }
                 continue;
+            }
+            let calm = self.tick.wrapping_sub(p.hurt);
+            if p.hp < 100 && calm >= R.heal.wait && (calm - R.heal.wait).is_multiple_of(R.heal.every) {
+                p.hp += 1
             }
             // A backlog that never empties only adds latency. The server has already
             // simulated the ticks of its oldest commands, so retire those.
@@ -624,7 +641,8 @@ impl Game {
                 self.cut(id)
             }
         }
-        self.throwables()
+        self.throwables();
+        self.collect()
     }
     fn throwables(&mut self) {
         let map = &MAPS[self.map];
@@ -703,11 +721,13 @@ impl Game {
     fn wound(&mut self, id: usize, victim: usize, damage: f32) -> bool {
         let q = self.players[victim].as_mut().unwrap();
         q.hp = q.hp.saturating_sub(damage.round() as u8);
+        q.hurt = self.tick;
         if q.hp != 0 {
             return false;
         }
         q.wake = self.tick.wrapping_add(RESPAWN);
         q.stats.deaths += 1;
+        self.shed(victim);
         if victim == id {
             return true;
         }
