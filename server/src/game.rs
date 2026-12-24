@@ -1,4 +1,4 @@
-use crate::world::*;
+use crate::{nade::*, world::*};
 use std::{collections::VecDeque, f32::consts::FRAC_PI_2, sync::Arc};
 
 pub const N: usize = 16;
@@ -36,17 +36,19 @@ impl Stats {
 #[derive(Default, Clone, Copy)]
 pub struct Guns {
     pub slot: u8,
-    pub ammo: [u8; 3],
-    pub reserve: [u8; 3],
+    pub ammo: [u8; SLOTS],
+    pub reserve: [u8; SLOTS],
     pub delay: u8,
     pub reload: u8,
     pub recoil: f32,
     pub held: bool,
     pub want: bool,
 }
-/// The knife stabs with the primary button, which wins, and slashes with the secondary one.
+/// Clouds a room can hold. The oldest makes way for a new one.
+const CLOUDS: usize = 10;
+/// The knife slashes with the secondary button and grenades are lobbed with it. The primary one wins.
 fn slashes(slot: u8, cmd: Input) -> bool {
-    slot == 2 && cmd.flags & (FIRE | SLASH) == SLASH
+    slot >= 2 && cmd.flags & (FIRE | SLASH) == SLASH
 }
 impl Guns {
     fn fresh() -> Self {
@@ -63,7 +65,9 @@ impl Guns {
         // The pistol needs a fresh press. One made during its cooldown waits for the slide.
         self.want = self.slot == 1 && (self.want || (down && !self.held));
         self.held = down;
-        if cmd.weapon != self.slot && self.delay == 0 {
+        // A grenade that is spent cannot be drawn.
+        let there = cmd.weapon < 3 || self.ammo[cmd.weapon as usize] > 0;
+        if cmd.weapon != self.slot && self.delay == 0 && there {
             self.slot = cmd.weapon;
             self.reload = 0;
             self.delay = R.switch;
@@ -101,7 +105,7 @@ impl Guns {
             if i != 2 {
                 self.ammo[i] -= 1
             }
-            self.delay = if slash { R.slash.interval } else { w.interval };
+            self.delay = if slash && i == 2 { R.slash.interval } else { w.interval };
             return 1;
         }
         0
@@ -142,6 +146,8 @@ pub struct Player {
     /// Command and body behind the latest shot, and how long that command was queued.
     shot: (Input, Body, u8),
     strike: Option<Strike>,
+    /// A grenade about to leave the hand: ticks left, whether it is smoke and whether it is lobbed.
+    toss: Option<(u8, bool, bool)>,
 }
 impl Player {
     pub fn enqueue(&mut self, i: Input) -> bool {
@@ -189,6 +195,7 @@ pub struct Game {
     pub score: [u16; 2],
     /// Index into MAPS. The next map loads when a new round starts.
     pub map: usize,
+    pub nades: Vec<Nade>,
     serial: u16,
     /// State of the random generator. Must not be zero.
     pub seed: u32,
@@ -204,6 +211,7 @@ impl Default for Game {
             events: Vec::with_capacity(48),
             score: [0; 2],
             map: 0,
+            nades: vec![],
             serial: 0,
             seed: 0x97acde43,
         }
@@ -231,11 +239,6 @@ fn target(o: V, d: V, b: Body) -> (f32, bool) {
         [x + 0.31, h - 0.38, z + 0.29],
     );
     (head.min(body), head < body)
-}
-fn heading(yaw: f32, pitch: f32) -> V {
-    let (s, c) = yaw.sin_cos();
-    let (v, u) = pitch.sin_cos();
-    [-s * u, v, -c * u]
 }
 /// How far along its line a blade meets a body, and the point of the body it meets.
 fn touch(o: V, d: V, reach: f32, b: Body) -> Option<(f32, V)> {
@@ -285,6 +288,7 @@ impl Game {
     }
     pub fn leave(&mut self, id: usize) {
         self.players[id] = None;
+        self.nades.retain(|n| n.owner != id);
         if self.count() == 0 {
             self.remaining = ROUND;
             self.results = None;
@@ -354,6 +358,7 @@ impl Game {
         p.credit = 0;
         p.steady = 0;
         p.strike = None;
+        p.toss = None;
     }
     pub fn step(&mut self) {
         self.tick = self.tick.wrapping_add(1);
@@ -384,7 +389,8 @@ impl Game {
                         .each_ref()
                         .map(|p| p.as_ref().map(|p| p.stats.clone())),
                 );
-                self.remaining = BREAK
+                self.remaining = BREAK;
+                self.nades.clear()
             }
             return;
         }
@@ -404,6 +410,7 @@ impl Game {
                     p.queue.clear();
                     p.steady = 0;
                     p.strike = None;
+                    p.toss = None;
                     p.input.seq = p.last;
                     // A player eliminated in the air drops to the ground.
                     if !p.body.ground {
@@ -478,6 +485,9 @@ impl Game {
                         wait,
                         scraped: false,
                     })
+                } else if act == 1 && p.guns.slot > 2 {
+                    let slot = p.guns.slot;
+                    p.toss = Some((R.throw.wind, slot == 4, slashes(slot, cmd)))
                 } else if act == 1 {
                     // A second command in this tick must not redirect the shot.
                     p.shot = (cmd, p.body, wait)
@@ -533,11 +543,31 @@ impl Game {
             if p.strike.is_some() {
                 cuts |= 1 << id
             }
-            if action == 1 && p.guns.slot != 2 {
+            if let Some((left, smoke, lob)) = p.toss {
+                p.toss = (left > 1).then(|| (left - 1, smoke, lob));
+                if left == 1 {
+                    self.serial = self.serial.wrapping_add(1).max(1);
+                    let from = eye(p.body.p, p.body.duck);
+                    self.nades.push(Nade::throw(
+                        self.serial,
+                        id,
+                        smoke,
+                        from,
+                        &p.input,
+                        lob,
+                        p.body.v,
+                    ))
+                }
+            }
+            if action == 1 && p.guns.slot < 2 {
                 fire |= 1 << id
             } else if action == 1 {
-                let slash = p.strike.is_some_and(|s| s.slash);
-                let range = if slash { R.slash.range } else { R.weapons[2].range };
+                let slash = slashes(p.guns.slot, p.input);
+                let range = match p.guns.slot {
+                    2 if slash => R.slash.range,
+                    2 => R.weapons[2].range,
+                    _ => 0.,
+                };
                 let d = heading(p.input.yaw, p.input.pitch);
                 self.events.push(Event {
                     kind: 1,
@@ -567,6 +597,82 @@ impl Game {
                 self.cut(id)
             }
         }
+        self.throwables()
+    }
+    fn throwables(&mut self) {
+        let map = &MAPS[self.map];
+        let mut bursts = vec![];
+        let events = &mut self.events;
+        self.nades.retain_mut(|n| {
+            let act = n.step(map);
+            let kind = match act {
+                Act::Burst => 8,
+                Act::Bounce => 10,
+                Act::Open => 11,
+                Act::Fly | Act::Gone => 0,
+            };
+            if kind != 0 {
+                events.push(Event {
+                    kind,
+                    actor: n.owner as u8,
+                    weapon: 3 + n.smoke as u8,
+                    victim: NONE,
+                    info: 0,
+                    start: n.p,
+                    end: n.p,
+                })
+            }
+            if act == Act::Burst {
+                bursts.push((n.owner, n.p))
+            }
+            act != Act::Burst && act != Act::Gone
+        });
+        let clouds = self.nades.iter().filter(|n| n.open).count();
+        if clouds > CLOUDS {
+            let oldest = (0..self.nades.len())
+                .filter(|&i| self.nades[i].open)
+                .max_by_key(|&i| self.nades[i].age);
+            self.nades.remove(oldest.unwrap());
+        }
+        for (owner, p) in bursts {
+            self.blast(owner, p)
+        }
+    }
+    /// Hurts everyone near an explosion who is not behind cover, except the thrower's teammates.
+    fn blast(&mut self, id: usize, p: V) {
+        let map = &MAPS[self.map];
+        let w = &R.weapons[3];
+        // Off the ground, so that the surface it lies on gives no cover.
+        let from = [p[0], p[1] + 0.1, p[2]];
+        for j in 0..N {
+            let Some(q) = &self.players[j] else { continue };
+            let thrower = &self.players[id].as_ref().unwrap().stats;
+            if q.hp == 0 || (j != id && q.stats.allied(thrower)) {
+                continue;
+            }
+            let ([x, y, z], h) = (q.body.p, height(q.body.duck));
+            let near = [0.2, h / 2., h - 0.2]
+                .map(|up| [x, y + up, z])
+                .into_iter()
+                .filter(|&part| map.trace(from, sub(part, from)) >= 1.)
+                .map(|part| (length(sub(part, from)), part))
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            let Some((dist, part)) = near else { continue };
+            let damage = w.damage * (1. - dist / w.range);
+            if damage < 1. {
+                continue;
+            }
+            let info = (self.wound(id, j, damage) as u8) << 1;
+            self.events.push(Event {
+                kind: 9,
+                actor: id as u8,
+                weapon: 3,
+                victim: j as u8,
+                info,
+                start: p,
+                end: part,
+            })
+        }
     }
     /// Takes health from an opponent. Returns true if that eliminates them.
     fn wound(&mut self, id: usize, victim: usize, damage: f32) -> bool {
@@ -577,6 +683,9 @@ impl Game {
         }
         q.wake = self.tick.wrapping_add(RESPAWN);
         q.stats.deaths += 1;
+        if victim == id {
+            return true;
+        }
         let stats = &mut self.players[id].as_mut().unwrap().stats;
         stats.kills += 1;
         if stats.team != 0 {

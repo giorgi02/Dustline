@@ -1,14 +1,18 @@
 import type { Vec } from './protocol.ts'
-import { shot, swing, footstep, handling, impact } from './synth.ts'
+import { blast, bounce, hiss, shot, swing, footstep, handling, impact, toss } from './synth.ts'
 import { reloads } from './reload.ts'
 import { R } from './physics.ts'
 
+/** The attack sound of a weapon. The secondary attack of the knife has its own. */
+export const voice = (slot: number, second: boolean) => (slot > 2 ? 4 : slot + (second ? 1 : 0))
+/** The cues of the effects that sound at a point in the world. */
+export const cues: Record<number, number> = { 8: 13, 10: 14, 11: 15 }
 export class Sound {
   ctx?: AudioContext
   master?: GainNode
   private selfSteps?: GainNode
   private steps: AudioBuffer[] = []
-  // Takes of the attack sound for each weapon slot, then for the knife's slash.
+  // Takes of the attack sound for each gun, the stab, the slash and a throw.
   private shots: AudioBuffer[][] = []
   // The last step take of each player, then the last attack take of each player.
   private previous = new Int8Array(32).fill(-1)
@@ -40,6 +44,7 @@ export class Sound {
       takes(4, () => shot(c.sampleRate, true)),
       takes(3, () => swing(c.sampleRate, false)),
       takes(3, () => swing(c.sampleRate, true)),
+      takes(2, () => toss(c.sampleRate)),
     ]
     this.steps = takes(8, () => footstep(c.sampleRate))
     this.handling = [0, 1, 2].map((kind) => takes(1, () => handling(c.sampleRate, kind))[0])
@@ -67,6 +72,9 @@ export class Sound {
     }
     // The knife in a body, then on a wall.
     for (const wall of [0, 1]) this.buffers[11 + wall] = takes(1, () => impact(c.sampleRate, !!wall))[0]
+    // An explosion, a grenade that bounces and one that lets out its smoke.
+    for (const [i, render] of [blast, bounce, hiss].entries())
+      this.buffers[13 + i] = takes(1, () => render(c.sampleRate))[0]
   }
   volume(v: number) {
     if (this.master) this.master.gain.value = v
@@ -133,7 +141,7 @@ export class Sound {
       if (p) {
         const pan = c.createPanner()
         pan.panningModel = 'equalpower'
-        pan.refDistance = kind === 1 ? 5 : 2
+        pan.refDistance = kind === 13 ? 9 : kind === 1 ? 5 : 2
         pan.positionX.value = p[0]
         pan.positionY.value = p[1]
         pan.positionZ.value = p[2]

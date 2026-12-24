@@ -155,25 +155,38 @@ await run(async () => {
     await p.keyboard.press('1')
     await sleep(440)
     // With Shift held the browser reports a horizontal wheel. Both directions must still differ.
-    for (const [delta, slot] of [[100, 1], [-100, 0], [-100, 2], [100, 0]]) {
+    for (const [delta, slot] of [[100, 1], [-100, 0], [-100, 4], [100, 0]]) {
       await p.mouse.wheel(delta, 0)
       await sleep(480)
       assert.equal(a.state.players[a.id].slot, slot)
     }
-    // Q returns to the weapon held before, here the knife, and back again. Holding it switches once.
+    // Q returns to the weapon held before, here the smoke, and back again. Holding it switches once.
     async function quick(player, keys, slot) {
       for (const key of keys) await player.page.keyboard.down(key)
       for (const key of new Set(keys)) await player.page.keyboard.up(key)
       await sleep(900)
       assert.equal(player.state.players[player.id].slot, slot, 'after ' + keys)
     }
-    await quick(a, ['q'], 2)
+    await quick(a, ['q'], 4)
     await quick(a, ['q', 'q', 'q'], 0)
     await quick(a, ['2'], 1)
     await quick(a, ['q'], 0)
     await quick(a, ['q'], 1)
     // The classic quick switch, faster than the draw: knife and straight back.
     await quick(a, ['3', 'q'], 1)
+    await quick(a, ['1'], 0)
+    // A thrown grenade is gone for this life. The rifle comes back up, and the wheel passes the empty slot.
+    await quick(a, ['4'], 3)
+    await p.mouse.down()
+    await p.mouse.up()
+    await sleep(1300)
+    const thrown = a.state.players[a.id]
+    assert.deepEqual([thrown.slot, a.state.ammo[3], a.state.ammo[4]], [0, 0, 1])
+    await quick(a, ['4'], 0)
+    await quick(a, ['3'], 2)
+    await p.mouse.wheel(100, 0)
+    await sleep(480)
+    assert.equal(a.state.players[a.id].slot, 4)
     await quick(a, ['1'], 0)
     console.log('input', a.shots, [...a.slots], a.jump, a.crouch, a.moved, a.reload)
     const b = await player('Kite')
@@ -182,7 +195,7 @@ await run(async () => {
     await quick(b, ['q'], 0)
     if (process.argv.includes('--narrow')) {
       assert(await b.page.isVisible('#drag-look'))
-      for (const slot of [1, 2, 3]) {
+      for (const slot of [4, 5, 1, 2, 3]) {
         await b.page.keyboard.press(String(slot))
         await sleep(440)
         assert.equal(b.state.players[b.id].slot, slot - 1)
@@ -282,7 +295,7 @@ await run(async () => {
     assert(await silent.isEnabled('#play'))
     await silent.waitForFunction(() => !document.pointerLockElement, null, { timeout: 2500 })
     assert.deepEqual(failures, [])
-    assert(a.shots >= 4 && a.jump && a.crouch && a.moved && a.reload && a.slots.size === 3)
+    assert(a.shots >= 4 && a.jump && a.crouch && a.moved && a.reload && a.slots.size === 5)
   } finally {
     clearInterval(timer)
     for (const c of clients) c.ws.close()

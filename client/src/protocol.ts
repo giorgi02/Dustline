@@ -43,6 +43,14 @@ export type Gun = {
   held: boolean
   want: boolean
 }
+/** A grenade in flight, 0 a fragmentation one and 1 a smoke, or 2 for an open cloud. */
+export type Nade = {
+  id: number
+  kind: number
+  /** Ticks since the throw, or since the cloud opened, to the nearest four. */
+  age: number
+  p: Vec
+}
 /** Side 0 joins the free-for-all room, 1 and 2 join a team in the other room. */
 export function join(name: string, side = 0) {
   return new Uint8Array([1, side, ...new TextEncoder().encode(name)])
@@ -97,8 +105,8 @@ export class Decoder {
       ack = u32()
     const p = triple(),
       v = triple(),
-      ammo = [byte(), byte(), byte()],
-      reserve = [byte(), byte(), byte()],
+      ammo = [byte(), byte(), byte(), byte(), byte()],
+      reserve = [byte(), byte(), byte(), byte(), byte()],
       delay = byte(),
       reload = byte(),
       respawn = byte(),
@@ -126,6 +134,8 @@ export class Decoder {
         }
       }
     }
+    const nades: Nade[] = []
+    for (let k = byte(); k > 0; k--) nades.push({ id: u16(), kind: byte(), age: byte() * 4, p: vector() })
     if (flags & 4) {
       const scores: Score[] = []
       let k = byte()
@@ -167,6 +177,7 @@ export class Decoder {
       respawn,
       recoil,
       players,
+      nades,
       scores: this.scores,
       teams: this.teams,
     } as const

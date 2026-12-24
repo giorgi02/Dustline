@@ -2,7 +2,8 @@ import * as T from 'three'
 import { town } from './town.ts'
 import { lights } from './geometry.ts'
 import { hands, place, soldier } from './models.ts'
-import { sample, slash, stab } from './melee.ts'
+import { Grenades } from './grenades.ts'
+import { lob, release, sample, slash, stab, toss } from './melee.ts'
 import { progress, reloads, slideAt } from './reload.ts'
 import { R, speed } from './physics.ts'
 import { characterOf, characters, seats, sides } from './teams.ts'
@@ -41,7 +42,8 @@ export class View {
   overlay = new T.Scene()
   cam = new T.PerspectiveCamera(75, 1, 0.04, 200)
   vm = new T.PerspectiveCamera(60, 1, 0.015, 4)
-  models = [0, 1, 2].map(hands)
+  models = R.weapons.map((_, slot) => hands(slot))
+  grenades = new Grenades()
   /** Each seat keeps the models it has shown, built when a player first needs one. */
   people = Array.from({ length: seats }, (): (Soldier | undefined)[] => characters.map(() => undefined))
   badge = marker()
@@ -61,12 +63,14 @@ export class View {
   }))
   cursor = 0
   lastFire = -1
-  /** The latest knife attack of the local player. */
+  /** The latest knife attack or throw of the local player. */
   strike = { slash: false, time: -1000 }
   /** When each remote player last began a reload that nothing has cut short. */
   reloading = Array.from({ length: seats }, () => -Infinity)
   /** When a knife last hit the local player, and from which side. */
   jolt = { time: -1000, side: 1 }
+  /** The last explosion nearby and how hard it shook the view. */
+  shake = { time: -1000, power: 0 }
   /** Eased running speed as a share of the knife's. */
   pace = 0
   swap = -1
@@ -102,7 +106,7 @@ export class View {
       mark.renderOrder = 10
       mark.visible = false
     }
-    this.scene.add(...this.effects.map((p) => p.mesh), ...this.marks)
+    this.scene.add(...this.effects.map((p) => p.mesh), ...this.marks, this.grenades.root)
   }
   /** Shows the map a state packet names. The static shadows are drawn again for it. */
   map(index: number) {
@@ -155,7 +159,29 @@ export class View {
       f.v.addScaledVector(away, blood ? -0.9 : -1.3)
     }
   }
+  /** Fire, dust and flying grit where a grenade went off. */
+  blast(p: Vec) {
+    const now = performance.now()
+    this.grenades.blast(p, now, this.fx)
+    const power = Math.max(0, 1 - this.cam.position.distanceTo(this.reach.fromArray(p)) / 14)
+    if (power > 0) this.shake = { time: now, power }
+    if (!this.fx) return
+    for (let i = 0; i < 20; i++) {
+      const f = this.effects[this.cursor++ % this.effects.length]
+      f.time = now + 380 + Math.random() * 420
+      f.fade = 620
+      f.fall = 11
+      f.mesh.position.fromArray(p)
+      f.mesh.position.y += 0.1
+      f.mesh.material.color.set(i % 3 ? 0x4a4038 : 0xffa63d)
+      f.v.set(Math.random() - 0.5, Math.random() * 0.75, Math.random() - 0.5).multiplyScalar(15)
+    }
+  }
   effect(e: Shot, own: boolean, hurt: boolean) {
+    if (e.kind === 9) {
+      if (!hurt) for (const model of this.people[e.victim]) model?.flinch()
+      return
+    }
     if (e.kind === 7) {
       if (hurt) {
         const side = (e.start[0] - this.cam.position.x) * Math.cos(this.cam.rotation.y) -
@@ -167,9 +193,9 @@ export class View {
       }
       return
     }
-    if (e.kind === 1 && e.weapon === 2 && !own)
+    if (e.kind === 1 && e.weapon >= 2 && !own)
       for (const model of this.people[e.actor]) model?.strike(!!(e.info & 4))
-    if (!this.fx || e.kind !== 1 || e.weapon === 2) return
+    if (!this.fx || e.kind !== 1 || e.weapon >= 2) return
     for (let i = own ? 1 : 0; i <= 3; i++) {
       const f = this.effects[this.cursor++ % this.effects.length]
       f.time = performance.now() + (i === 0 ? 58 : 190)
@@ -200,6 +226,7 @@ export class View {
       a = state
     }
     const t = a.tick === b.tick ? 1 : Math.max(0, Math.min(1, (at - a.tick) / (b.tick - a.tick)))
+    this.grenades.update(a, b, t, at, this.cam.position, now, dt)
     const team = b.players[id]?.team || 0
     this.badge.color.set(sides[team].color)
     for (let i = 0; i < seats; i++) {
@@ -280,7 +307,7 @@ export class View {
     const stance = hp || !life ? (b.duck ? R.duck : R.height) - 0.19 : 0.42,
       ease = Math.min(1, dt * (hp ? 26 : 8))
     if (this.life !== life) {
-      this.jolt.time = -1000
+      this.jolt.time = this.shake.time = -1000
       this.stance = stance
       this.eye = stance + b.p[1]
     }
@@ -296,7 +323,9 @@ export class View {
     // A knife wound tips the head aside. It only rolls, so the crosshair stays true.
     const pain = Math.max(0, 1 - (now - this.jolt.time) / 340)
     const jolt = Math.sin(Math.PI * pain ** 2)
-    cam.rotation.set(Math.min(pitch + gun.recoil, Math.PI / 2 - 0.01), yaw, jolt * 0.1 * this.jolt.side, 'YXZ')
+    const tremor = Math.max(0, 1 - (now - this.shake.time) / 480) ** 2 * this.shake.power
+    const roll = jolt * 0.1 * this.jolt.side + Math.sin(now * 0.055) * tremor * 0.045
+    cam.rotation.set(Math.min(pitch + gun.recoil, Math.PI / 2 - 0.01), yaw, roll, 'YXZ')
     this.remote(history, at, id, dt, now)
     for (const f of this.effects) {
       f.mesh.visible = f.time > now
@@ -309,7 +338,7 @@ export class View {
     r.clear()
     r.render(this.scene, cam)
     if (!hp) return
-    const { root: g, magazine, slide, arm, hand, hold } = this.models[j]
+    const { root: g, magazine, slide, arm, hand, hold, load } = this.models[j]
     for (const m of this.models) m.root.visible = m.root === g
     if (this.slot !== j) {
       this.slot = j
@@ -326,7 +355,11 @@ export class View {
     const swayX = Math.sin(this.bob) * run * 0.0013,
       swayY = Math.cos(this.bob * 2) * run * 0.0008
     if (arm) {
-      const [x, y, z, pitch, yaw, roll] = sample(this.strike.slash ? slash : stab, now - this.strike.time)
+      const since = now - this.strike.time
+      const [far, near] = load ? [toss, lob] : [stab, slash]
+      // A grenade rests in the hand until it is spent.
+      const [x, y, z, pitch, yaw, roll] = sample(this.strike.slash ? near : far, load && gun.ammo[j] ? 0 : since)
+      if (load) load.visible = gun.ammo[j] > 0 || since < release
       const breath = Math.sin(now * 0.0016)
       // The knife is drawn from below, the point rising last.
       const draw = change * change
@@ -365,7 +398,7 @@ export class View {
       magazine!.matrix.decompose(magazine!.position, magazine!.quaternion, magazine!.scale)
     }
     g.position.y -= jolt * 0.035
-    this.flash.visible = this.fx && j !== 2 && now - this.lastFire < 51
+    this.flash.visible = this.fx && j < 2 && now - this.lastFire < 51
     if (this.flash.visible) {
       g.updateMatrix()
       this.flash.position.set(0, j === 0 ? 0 : 0.023, j === 0 ? -0.715 : -0.275).applyMatrix4(g.matrix)

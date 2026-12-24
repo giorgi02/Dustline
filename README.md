@@ -1,6 +1,6 @@
 # Dustline
 
-An original browser FPS for a LAN, with a free-for-all room and a team room of 16 players each. Every player starts with a rifle, a pistol, a knife and 100 HP. Rounds alternate between two desert towns. Sirocco is compact, with two raised terraces, market alleys, crouch passages and a central courtyard. Khamsin covers about two and a half times the ground, with eight housing blocks around a plaza, four arched gates and long outer streets. A five-minute match is followed by eight seconds of results, then the next map loads. Eliminated players return after two seconds. In the free-for-all, kills decide the match, then fewer deaths. Identical scores share rank. In the team room the Breachers face the Nomads, up to eight a side, and the team with more eliminations wins.
+An original browser FPS for a LAN, with a free-for-all room and a team room of 16 players each. Every player starts with a rifle, a pistol, a knife, a grenade, a smoke and 100 HP. Rounds alternate between two desert towns. Sirocco is compact, with two raised terraces, market alleys, crouch passages and a central courtyard. Khamsin covers about two and a half times the ground, with eight housing blocks around a plaza, four arched gates and long outer streets. A five-minute match is followed by eight seconds of results, then the next map loads. Eliminated players return after two seconds. In the free-for-all, kills decide the match, then fewer deaths. Identical scores share rank. In the team room the Breachers face the Nomads, up to eight a side, and the team with more eliminations wins.
 
 ![Sirocco in the Windows browser test](docs/sirocco.png)
 
@@ -20,10 +20,14 @@ To move the game to another Windows x64 host, copy the release folder. No intern
 | Knife stab, knife slash | Left mouse button, right mouse button |
 | Reload | R |
 | AR-30, K-12, Talon | 1, 2, 3 or wheel |
+| Grenade, smoke | 4, 5 or wheel |
+| Throw far, lob short | Left mouse button, right mouse button |
 | Last weapon held | Q |
 | Standings, game menu | Hold Tab, Esc |
 
 Fire short rifle bursts or crouch for accuracy. The pistol fires once per click, and a click during its cooldown fires as soon as the pistol is ready. The knife moves fastest. Its stab is quicker, reaches further and does 55 damage. Two hits kill unless both are slashes. A click during its cooldown or while drawing it lands as soon as the knife is ready. Its slash does 45 but also hits an opponent beside the crosshair. Walking is silent with every weapon. Either Ctrl key crouches. Use C when moving forward because browsers reserve Ctrl+W to close the tab. The game asks for confirmation before closing or reloading a match in progress. The Esc menu releases the pointer and clears held inputs while play continues. Settings include sensitivity, vertical field of view, audio, shadow quality, render scale, effects, crosshair color and size, FPS and network telemetry. Preferences are local to the browser origin.
+
+You get one grenade and one smoke per life. The grenade goes off 1.6 seconds after the throw and kills within about 1.5 m, fading to nothing at 6.5 m. Walls stop it. It spares teammates but not you. The smoke opens where it comes to rest, hides everything behind and inside it for 12 seconds and hurts nobody. A throw at eye level ends about 20 m away and a lob about 9 m.
 
 Choose **Fighters** in the lobby to inspect [the Breacher](docs/breacher.png) and [the Nomad](docs/nomad.png). Drag to rotate, then try each weapon and movement. The Breachers use C2 and the Nomads C4. In the free-for-all every player gets one of the two at random, drawn again at each spawn. The local camera stays in first person.
 
@@ -31,7 +35,7 @@ Choose **Fighters** in the lobby to inspect [the Breacher](docs/breacher.png) an
 
 [Each side](docs/teams.png) holds eight players and you decide which one to join. The server never moves anyone to balance the teams. A chevron marks living teammates, also behind walls, and your shots do not hurt them. A round starts from opposite halves of the map. The score of both teams is beside the clock. To change sides, leave the game from the menu and join the other team. That starts your personal score again.
 
-If the browser cannot lock the mouse pointer, hold the right mouse button and drag to aim. Click the left button to fire as usual. The knife slash needs the pointer lock, because the right button turns the view here. Each click also asks for the lock again, so a temporary refusal, such as Chrome's short pause after Esc, ends with the next click. Use `npm run browser --prefix client -- --full --narrow` to test weapon switching and the menu in a narrow second browser with pointer lock disabled.
+If the browser cannot lock the mouse pointer, hold the right mouse button and drag to aim. Click the left button to fire as usual. The knife slash and the short lob need the pointer lock, because the right button turns the view here. Each click also asks for the lock again, so a temporary refusal, such as Chrome's short pause after Esc, ends with the next click. Use `npm run browser --prefix client -- --full --narrow` to test weapon switching and the menu in a narrow second browser with pointer lock disabled.
 
 ## Build from source
 
@@ -93,6 +97,6 @@ The load utility accepts CLIENTS (1–16), SECONDS_TO_RUN (default 15, use 311 f
 - [Architecture](docs/architecture.md) covers the fixed-step worker, movement, rewind, prediction and presentation.
 - [Binary protocol](docs/protocol.md) lists all messages and offsets.
 - [Benchmarks and limitations](docs/performance.md) distinguishes host measurements from physical LAN testing.
-- [Title artwork](docs/art.md) records the generation prompt. Meshy generated the weapon models from the [selected artwork](art/meshy/selection.png). Gloves, environment textures and all audio are generated locally, so the game plays offline. `client/src/synth.ts` synthesizes the gunshots, reloads, knife and footsteps. Three.js, Anton and Barlow Condensed notices ship with the build.
+- [Title artwork](docs/art.md) records the generation prompt. Meshy generated the weapon models from the [selected artwork](art/meshy/selection.png). Gloves, environment textures and all audio are generated locally, so the game plays offline. `client/src/synth.ts` synthesizes the gunshots, reloads, knife, grenades and footsteps. Three.js, Anton and Barlow Condensed notices ship with the build.
 
 Server modules are in `server/src`, client and test tools in `client/src` and `client/test`. Tune movement, weapon damage and delays in `shared/rules.json`. Level geometry and spawn positions live in `shared/sirocco.json` and `shared/khamsin.json`. To add a map, list its file in `server/src/world.rs` and `client/src/physics.ts` in the same order. Rebuild both sides together.

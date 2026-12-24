@@ -110,13 +110,14 @@ export function step(b: Body, i: Input, weapon: number) {
   } else if (v[1] < 0) ny = y + v[1] * dt
   p[1] = ny
 }
-/** The knife stabs with the primary button, which wins, and slashes with the secondary one. */
-export const slashes = (slot: number, flags: number) => slot === 2 && (flags & 640) === 512
-/** The taps to send again after a command: a reload or a knife attack pressed during a cooldown. */
+/** The secondary button slashes with the knife and lobs a grenade. The primary one wins. */
+export const slashes = (slot: number, flags: number) => slot >= 2 && (flags & 640) === 512
+/** The taps to send again after a command: a reload, a knife attack or a throw pressed during a cooldown. */
 export function keep(taps: number, action: number, g: Gun, requested: number) {
   if (action === 1 || !g.delay || requested !== g.slot) return 0
-  return taps & (g.slot === 2 ? 640 : 256)
+  return taps & (g.slot >= 2 ? 640 : 256)
 }
+export const usable = (g: Gun, slot: number) => slot < 3 || g.ammo[slot] > 0
 export function predict(b: Body, g: Gun, i: Input) {
   g.delay = Math.max(0, g.delay - 1)
   g.recoil = Math.max(0, g.recoil - 0.0019)
@@ -127,7 +128,8 @@ export function predict(b: Body, g: Gun, i: Input) {
   let action = 0
   const j = g.slot,
     w = R.weapons[j]
-  if (i.weapon !== j && !g.delay) {
+  // A grenade that is spent cannot be drawn.
+  if (i.weapon !== j && !g.delay && usable(g, i.weapon)) {
     g.slot = i.weapon
     g.reload = 0
     g.delay = R.switch
@@ -150,7 +152,7 @@ export function predict(b: Body, g: Gun, i: Input) {
       action = 2
     } else if (attack && (j === 2 || g.ammo[j])) {
       if (j !== 2) g.ammo[j]--
-      g.delay = slash ? R.slash.interval : w.interval
+      g.delay = slash && j === 2 ? R.slash.interval : w.interval
       action = 1
     }
   }

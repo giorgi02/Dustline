@@ -29,7 +29,7 @@ pub fn input(b: &[u8]) -> Option<Input> {
     let flags = u16::from_le_bytes([b[5], b[6]]);
     let yaw = i16::from_le_bytes([b[7], b[8]]);
     let pitch = i16::from_le_bytes([b[9], b[10]]);
-    if flags > 1023 || yaw == i16::MIN || pitch.unsigned_abs() > 16200 || b[11] > 2 {
+    if flags > 1023 || yaw == i16::MIN || pitch.unsigned_abs() > 16200 || b[11] as usize >= SLOTS {
         return None;
     }
     Some(Input {
@@ -77,6 +77,8 @@ pub struct Frame {
     active: u16,
     poses: [Pose; N],
     own: [Local; N],
+    /// Grenades and clouds in the air, encoded.
+    nades: Vec<u8>,
     roster: Vec<u8>,
     pub rate: u16,
 }
@@ -114,6 +116,13 @@ impl Frame {
                     0
                 },
             };
+        }
+        f.nades.push(g.nades.len() as u8);
+        for n in &g.nades {
+            f.nades.extend(n.id.to_le_bytes());
+            f.nades.push(if n.open { 2 } else { n.smoke as u8 });
+            f.nades.push((n.age / 4).min(255) as u8);
+            coord(&mut f.nades, n.p)
         }
         let live = g.players.each_ref().map(|p| p.as_ref().map(|p| &p.stats));
         let scores = match &g.results {
@@ -168,7 +177,7 @@ impl Encoder {
         self.last = f.poses;
         let me = f.own[id];
         let mut b = Vec::with_capacity(
-            64 + changed.count_ones() as usize * 15 + if scores { f.roster.len() } else { 0 },
+            69 + f.nades.len() + changed.count_ones() as usize * 15 + if scores { f.roster.len() } else { 0 },
         );
         b.extend([
             131,
@@ -202,6 +211,7 @@ impl Encoder {
             }
             b.extend([p.flags, p.hp, p.slot])
         }
+        b.extend(&f.nades);
         if scores {
             self.roster.clone_from(&f.roster);
             b.extend(&f.roster)

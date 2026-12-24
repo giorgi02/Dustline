@@ -6,8 +6,9 @@ import breacherUrl from './breacher.glb?url'
 import nomadUrl from './nomad.glb?url'
 import { loadCharacter, operator, type Character } from './operator.ts'
 import { gripOf, palm } from './reload.ts'
+import { shell } from './grenades.ts'
 
-/** In the order of the weapons in the rules. */
+/** In the order of the weapons in the rules. The grenades after them are built in grenades.ts. */
 const slots = ['AR30', 'K12', 'Talon']
 const parts = new Map<string, T.BufferGeometry>()
 const remoteWeapons: T.Mesh[] = []
@@ -85,7 +86,11 @@ export async function loadArmory() {
     remoteWeapons[i] = new T.Mesh(magazine ? mergeGeometries([bare, magazine]) : bare, material)
     if (magazine) remoteReloads[i] = { bare, magazine: new T.Mesh(magazine, material) }
   }
+  for (const smoke of [false, true]) remoteWeapons.push(new T.Mesh(held(smoke), fabric))
 }
+
+/** A grenade that shows over the fist around it. */
+const held = (smoke: boolean) => shell(smoke).scale(1.18, 1.18, 1.18).translate(0, 0, -0.045)
 
 /** Moves an object to a row of a track: X, Y, Z, pitch, yaw and roll. */
 export function place(o: T.Object3D, [x, y, z, pitch, yaw, roll]: number[]) {
@@ -95,7 +100,17 @@ export function place(o: T.Object3D, [x, y, z, pitch, yaw, roll]: number[]) {
 }
 /** Where the Blender script puts the wrist of the knife hand. */
 const wrist = new T.Vector3(0.033, -0.007, 0.066)
+/** A grenade in the hand that otherwise holds the knife. */
+function handful(smoke: boolean) {
+  const root = new T.Group(),
+    load = new T.Mesh(held(smoke), fabric),
+    arm = new T.Mesh(geometry('Talon_Arm'), fabric)
+  arm.position.copy(wrist)
+  root.add(load, new T.Mesh(geometry('Talon_Hands'), fabric), arm)
+  return { root, magazine: null, slide: null, arm, hand: null, hold: new T.Matrix4(), load }
+}
 export function hands(slot: number) {
+  if (slot > 2) return handful(slot === 4)
   const name = slots[slot],
     root = new T.Group()
   const finish = finishes[slot]
@@ -124,7 +139,7 @@ export function hands(slot: number) {
     arm.position.copy(wrist)
     root.add(arm)
   }
-  return { root, magazine, slide, arm, hand, hold }
+  return { root, magazine, slide, arm, hand, hold, load: null }
 }
 /** In the order of the list in teams.ts. */
 let loaded: Character[] = []

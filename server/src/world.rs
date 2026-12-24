@@ -1,6 +1,8 @@
 use serde::Deserialize;
 use std::sync::LazyLock;
 pub type V = [f32; 3];
+/// Rifle, pistol, knife, fragmentation grenade and smoke grenade.
+pub const SLOTS: usize = 5;
 #[derive(Deserialize)]
 #[allow(non_snake_case)]
 pub struct Rules {
@@ -19,9 +21,27 @@ pub struct Rules {
     pub maxSpeed: f32,
     pub switch: u8,
     pub headshot: f32,
-    pub weapons: [Weapon; 3],
+    pub weapons: [Weapon; SLOTS],
     pub slash: Slash,
     pub blade: Blade,
+    pub throw: Throw,
+}
+/// Both grenades fly alike. For the smoke, the weapon's range is the radius of its cloud.
+#[derive(Deserialize)]
+pub struct Throw {
+    /// Ticks from the click until the grenade leaves the hand.
+    pub wind: u8,
+    pub far: f32,
+    pub near: f32,
+    /// Radians the throw goes above the aim.
+    pub lift: f32,
+    pub gravity: f32,
+    /// Share of the speed kept by a bounce.
+    pub bounce: f32,
+    pub size: f32,
+    pub fuse: u16,
+    /// Ticks a cloud lasts.
+    pub cloud: u16,
 }
 /// The solid part of a knife attack, which stays out for `ticks`.
 #[derive(Deserialize)]
@@ -88,6 +108,11 @@ pub struct Body {
     pub duck: bool,
     pub ground: bool,
 }
+pub fn heading(yaw: f32, pitch: f32) -> V {
+    let (s, c) = yaw.sin_cos();
+    let (v, u) = pitch.sin_cos();
+    [-s * u, v, -c * u]
+}
 pub fn height(duck: bool) -> f32 {
     if duck { R.duck } else { R.height }
 }
@@ -133,6 +158,13 @@ impl Map {
             t = t.min(ray(o, d, [x, y, z], [a, b, c]))
         }
         t
+    }
+    /// Whether a small object of radius `r` would touch the ground or a box.
+    pub fn solid(&self, [x, y, z]: V, r: f32) -> bool {
+        y < r
+            || self.boxes.iter().any(|&(_, a, b, c, u, v, w)| {
+                x + r > a && x - r < u && y + r > b && y - r < v && z + r > c && z - r < w
+            })
     }
     pub fn clear(&self, [x, y, z]: V, h: f32) -> bool {
         let r = R.radius;

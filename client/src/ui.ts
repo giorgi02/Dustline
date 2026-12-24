@@ -51,6 +51,8 @@ for (const [name, key] of Object.entries({
   Reload: 'R',
   'Rifle / Pistol / Knife': '1 / 2 / 3',
   'Last weapon': 'Q',
+  'Grenade / Smoke': '4 / 5',
+  'Throw far / Lob': 'LMB / RMB',
   'Cycle weapon': 'Wheel',
   Scoreboard: 'Tab',
   'Game menu': 'Esc',
@@ -166,7 +168,12 @@ export function hud(s: Snapshot, id: number, g: Gun, tab: boolean) {
   text('stats', (team ? sides[team].name + '   ·   ' : '') + 'K ' + (score?.kills || 0) + '   /   D ' + (score?.deaths || 0))
   const j = g.slot
   markup('ammo','<small>' + R.weapons[j].name + '</small> ' +
-    (j === 2 ? '' : g.ammo[j] + ' <small>/ ' + g.reserve[j] + '</small>'))
+    (j >= 2 ? '' : g.ammo[j] + ' <small>/ ' + g.reserve[j] + '</small>'))
+  // A thrown grenade is struck off until the next life.
+  markup(
+    'nades',
+    [3, 4].map((i) => '<span' + (g.ammo[i] ? '' : ' class="off"') + '><kbd>' + (i + 1) + '</kbd>' + R.weapons[i].name + '</span>').join(''),
+  )
   markup('health','<small>✚</small> ' + me.hp)
   text(
     'hint',
@@ -174,7 +181,7 @@ export function hud(s: Snapshot, id: number, g: Gun, tab: boolean) {
       ? ''
       : g.reload
         ? 'Reloading'
-        : j !== 2 && !g.ammo[j] && !g.reserve[j] ? 'Empty · Switch weapon' : '',
+        : j < 2 && !g.ammo[j] && !g.reserve[j] ? 'Empty · Switch weapon' : '',
   )
   $('dead').hidden = !!me.hp || s.results
   $('cross').hidden = !me.hp || s.results
@@ -242,8 +249,8 @@ function flash(id: string, ms: number) {
   $(id).animate([{ opacity: 1 }, { opacity: 0 }], { duration: ms })
 }
 export function feedback(e: Shot, s: Snapshot, id: number, yaw: number) {
-  if ((e.kind !== 1 && e.kind !== 7) || e.victim === 255) return
-  if (e.actor === id) {
+  if (![1, 7, 9].includes(e.kind) || e.victim === 255) return
+  if (e.actor === id && e.victim !== id) {
     $('hit').style.setProperty('--c', e.info & 2 ? '#ff4928' : 'white')
     flash('hit', 220)
   }

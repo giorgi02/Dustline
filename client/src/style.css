@@ -576,6 +576,28 @@ dialog .primary,
 #health {
   left: 3%;
 }
+/* The grenades left in this life, over the weapon in hand. */
+#nades {
+  position: absolute;
+  right: 3%;
+  bottom: calc(4% + 66px);
+  display: flex;
+  gap: 6px;
+  font-size: 15px;
+}
+#nades span {
+  background: #121313c9;
+  padding: 4px 10px 4px 4px;
+}
+#nades kbd {
+  padding: 1px 7px;
+  margin-right: 7px;
+  font-size: 13px;
+}
+#nades .off {
+  opacity: 0.35;
+  text-decoration: line-through;
+}
 #hud small,
 small,
 #next {

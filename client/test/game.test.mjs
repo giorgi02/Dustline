@@ -126,6 +126,37 @@ test('prediction mirrors fire interval and magazine', () => {
     for (let i = 0; i < pace; i++) predict(a, gun, { ...cmd(), weapon: 2 })
   }
 })
+test('grenades are thrown once, and a spent one cannot be drawn', () => {
+  const gun = { slot: 0, delay: 0, reload: 0, held: false, want: false, ammo: [30, 12, 0, 1, 1], reserve: [120, 60, 0, 0, 0], recoil: 0 }
+  const a = body(2, 0, -4)
+  const run = (weapon, flags, ticks) =>
+    Array.from({ length: ticks }, () => predict(a, gun, { ...cmd(flags), weapon })).filter((action) => action === 1).length
+  for (const [slot, flags] of [[3, 128], [4, 512]]) {
+    assert.equal(run(slot, 0, R.switch + 2), 0)
+    assert.equal(gun.slot, slot)
+    assert.equal(run(slot, flags, 200), 1)
+    assert.equal(gun.ammo[slot], 0)
+    run(0, 0, 60)
+    run(slot, 0, 60)
+    assert.equal(gun.slot, 0)
+  }
+  // A click during the draw is kept for the throw, like one with the knife.
+  assert.equal(keep(128, 0, { ...gun, slot: 3, delay: 5 }, 3), 128)
+})
+test('grenades in a state packet', () => {
+  const packet = new Uint8Array(59 + 1 + 20)
+  const d = new DataView(packet.buffer)
+  packet[0] = 131
+  packet[59] = 2
+  packet.set([7, 1, 1, 20], 60)
+  for (const [i, v] of [150, 7, -2000].entries()) d.setInt16(64 + i * 2, v, true)
+  packet.set([8, 0, 2, 192], 70)
+  const { nades } = new Decoder().read(packet.buffer)
+  assert.deepEqual(nades, [
+    { id: 263, kind: 1, age: 80, p: [1.5, 0.07, -20] },
+    { id: 8, kind: 2, age: 768, p: [0, 0, 0] },
+  ])
+})
 test('a click during a knife cooldown lands as soon as it ends', () => {
   const gun = { slot: 0, delay: 0, reload: 0, held: false, want: false, ammo: [30, 12, 0], reserve: [120, 60, 0], recoil: 0 }
   const a = body(2, 0, -4)

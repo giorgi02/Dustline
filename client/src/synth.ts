@@ -165,6 +165,61 @@ export function impact(rate: number, wall: boolean) {
   return level(filter(out, rate, 'low', wall ? 7500 : 3500), wall ? 0.36 : 0.5, rate)
 }
 
+/** A grenade going off: a hard crack, a deep falling boom and debris raining down after it. */
+export function blast(rate: number) {
+  const seconds = 1.5
+  const crack = level(filter(noise(rate, seconds, (t) => hit(t, 0.0004, 0.012)), rate, 'high', 900), 1)
+  const body = level(filter(noise(rate, seconds, (t) => hit(t, 0.002, 0.11)), rate, 'low', 700), 1)
+  const rumble = level(filter(noise(rate, seconds, (t) => hit(t, 0.03, 0.34)), rate, 'low', 210), 1)
+  let grain = 0
+  const debris = level(
+    filter(
+      noise(rate, seconds, (t) => {
+        if (Math.random() < 0.004) grain = Math.random() ** 3
+        return grain * hit(t - 0.18, 0.12, 0.3)
+      }),
+      rate,
+      'band',
+      2600,
+    ),
+    1,
+  )
+  let phase = 0
+  for (let i = 0; i < body.length; i++) {
+    const t = i / rate
+    phase += (2 * Math.PI * (36 + 95 * Math.exp(-t / 0.06))) / rate
+    const boom = Math.sin(phase) * hit(t, 0.002, 0.24)
+    body[i] = Math.tanh(1.7 * (0.8 * crack[i] + body[i] + 1.1 * boom + 0.7 * rumble[i])) + 0.12 * debris[i]
+  }
+  return level(filter(body, rate, 'low', 6000), 0.95, rate)
+}
+/** A grenade striking the ground or a wall. */
+export function bounce(rate: number) {
+  const out = new Float32Array(Math.floor(0.14 * rate))
+  clack(out, rate, 0, 1240, 0.016, 0.7)
+  clack(out, rate, 0.002, 410, 0.02, 0.8)
+  return level(filter(out, rate, 'low', 5500), 0.34, rate)
+}
+/** Smoke rushing out: a pop, then a hiss that slowly gives out. */
+export function hiss(rate: number) {
+  const out = filter(
+    filter(noise(rate, 2.4, (t) => 1.6 * hit(t, 0.001, 0.02) + hit(t, 0.08, 0.7)), rate, 'high', 700),
+    rate,
+    'low',
+    4200,
+  )
+  return level(out, 0.34, rate)
+}
+/** The pin coming out and the arm swinging. */
+export function toss(rate: number) {
+  const out = new Float32Array(Math.floor(0.36 * rate))
+  clack(out, rate, 0, 2850, 0.02, 0.32)
+  const air = swing(rate, true),
+    from = Math.floor(0.06 * rate)
+  for (let i = 0; i < air.length && from + i < out.length; i++) out[from + i] += air[i]
+  return level(out, 0.36, rate)
+}
+
 /**
  * Air over the blade: noise that swells and brightens towards the middle of the strike.
  * A slash moves more air for longer than a stab.

@@ -1,4 +1,4 @@
-use crate::{game::*, protocol::*, world::*};
+use crate::{game::*, nade::*, protocol::*, world::*};
 fn setup() -> Game {
     seats([0, 0])
 }
@@ -55,7 +55,7 @@ fn input_format_and_rejection() {
     for n in 0..12 {
         assert!(input(&b[..n]).is_none())
     }
-    b[11] = 3;
+    b[11] = SLOTS as u8;
     assert!(input(&b).is_none());
     b[11] = 1;
     b[10] = 100;
@@ -87,8 +87,8 @@ fn state_delta_recovery_and_event() {
     let b = enc.encode(&f, 0);
     assert_eq!(&b[..2], &[131, 6]);
     assert_eq!(&b[6..14], &[0, 75, 0, 25, 3, 0, 3, 0]);
-    assert_eq!(b[85], 2);
-    assert_eq!(enc.encode(&f, 0).len(), 55);
+    assert_eq!(&b[89..91], &[0, 2]);
+    assert_eq!(enc.encode(&f, 0).len(), 60);
     drive(&mut g, 1, 0, 64);
     assert_eq!(enc.encode(&Frame::new(&g, 6400), 0)[1], 6);
     let e = Event {
@@ -142,7 +142,7 @@ fn seats_and_spawns() {
 #[test]
 fn figures_are_drawn_for_every_life() {
     // Bit 4 of the pose flags, after the header, life, position and aim.
-    let sent = |g: &Game| Encoder::default().encode(&Frame::new(g, 6400), 0)[55 + 12] >> 4;
+    let sent = |g: &Game| Encoder::default().encode(&Frame::new(g, 6400), 0)[59 + 12] >> 4;
     let first: Vec<_> = (1..=64)
         .map(|seed| {
             let mut g = Game::default();
@@ -273,7 +273,7 @@ fn headshot_respawn_and_reset() {
     assert_eq!(them(&g).body.p, [2., 0., 1.]);
     drive(&mut g, 0, 0, 1);
     assert_eq!(them(&g).hp, 100);
-    assert_eq!(them(&g).guns.ammo, [30, 12, 0]);
+    assert_eq!(them(&g).guns.ammo, [30, 12, 0, 1, 1]);
 }
 #[test]
 fn body_occlusion_and_melee_range() {
@@ -648,7 +648,7 @@ fn timer_results_ties_and_restart() {
     assert_eq!(g.remaining, 1);
     g.step();
     let frame = Encoder::default().encode(&Frame::new(&g, 6400), 0);
-    assert_eq!(&frame[85..93], &[2, 0, 0, 0, 0, 1, 1, 0]);
+    assert_eq!(&frame[90..98], &[2, 0, 0, 0, 0, 1, 1, 0]);
     assert_eq!(g.remaining, 512);
     g.leave(1);
     assert!(g.results.as_ref().unwrap()[1].is_some());
@@ -694,13 +694,13 @@ fn teammates_are_spared_and_the_team_scores() {
     g.remaining = 1;
     g.step();
     let frame = Encoder::default().encode(&Frame::new(&g, 6400), 1);
-    assert_eq!(&frame[70..78], &[1, 1, 0, 0, 0, 1, 1, 1]);
+    assert_eq!(&frame[75..83], &[1, 1, 0, 0, 0, 1, 1, 1]);
     g.remaining = 1;
     g.step();
     assert_eq!(g.score, [0, 0]);
     // The pose flags carry the team above the stance bits.
     let frame = Encoder::default().encode(&Frame::new(&g, 6400), 1);
-    assert_eq!(frame[67], 2 | 1 << 2);
+    assert_eq!(frame[71], 2 | 1 << 2);
 }
 #[test]
 fn teams_hold_eight_each() {
@@ -837,4 +837,162 @@ fn nicknames_allow_combining_marks() {
     for name in ["a\u{202e}b", "a\u{200b}b", "\u{1f600}"] {
         assert!(hello(&[&[1, 0], name.as_bytes()].concat()).is_none())
     }
+}
+/// Steps until the grenades are gone and returns every effect about them.
+fn settle(g: &mut Game) -> Vec<Event> {
+    let mut seen = vec![];
+    for _ in 0..1200 {
+        g.step();
+        seen.extend(g.events.iter().filter(|e| e.kind >= 8).copied());
+        if g.nades.is_empty() {
+            break;
+        }
+    }
+    seen
+}
+/// Puts a grenade at rest at a point, about to go off.
+fn lay(g: &mut Game, owner: usize, smoke: bool, p: V) {
+    let aim = Input {
+        pitch: -1.5,
+        ..Default::default()
+    };
+    let mut n = Nade::throw(1, owner, smoke, p, &aim, true, [0.; 3]);
+    n.age = R.throw.fuse - 1;
+    g.nades.push(n)
+}
+#[test]
+fn a_grenade_is_thrown_once_and_refilled_by_a_new_life() {
+    let mut g = setup();
+    place(&mut g, 0, [2., 0., 5.]);
+    place(&mut g, 1, [20., 0., 18.]);
+    drive(&mut g, 0, 3, 20);
+    assert_eq!(me(&g).guns.slot, 3);
+    drive(&mut g, FIRE, 3, 1);
+    assert_eq!(g.events[0].kind, 1);
+    assert_eq!(g.events[0].weapon, 3);
+    assert_eq!(me(&g).guns.ammo[3], 0);
+    assert!(g.nades.is_empty());
+    drive(&mut g, 0, 3, R.throw.wind as u32);
+    assert_eq!(g.nades.len(), 1);
+    // Holding the button throws nothing more, and the empty hand cannot be drawn again.
+    drive(&mut g, FIRE, 3, 60);
+    assert_eq!(g.nades.len(), 1);
+    drive(&mut g, 0, 0, 20);
+    drive(&mut g, 0, 3, 40);
+    assert_eq!(me(&g).guns.slot, 0);
+    let p = g.players[0].as_mut().unwrap();
+    p.hp = 0;
+    p.wake = g.tick + 1;
+    g.step();
+    assert_eq!(me(&g).guns.ammo[3..], [1, 1]);
+}
+#[test]
+fn a_throw_flies_further_than_a_lob_and_stays_out_of_walls() {
+    for (index, map) in MAPS.iter().enumerate() {
+        for spawn in map.spawns() {
+            for turn in 0..12 {
+                let aim = Input {
+                    yaw: turn as f32 * 0.52 - 3.,
+                    pitch: (turn % 5) as f32 * 0.3 - 0.6,
+                    ..Default::default()
+                };
+                let from = eye(*spawn, false);
+                let mut n = Nade::throw(1, 0, turn % 2 == 0, from, &aim, false, [0.; 3]);
+                while !matches!(n.step(map), Act::Burst | Act::Gone) {
+                    assert!(!map.solid(n.p, R.throw.size * 0.99), "map {index} {:?}", n.p)
+                }
+            }
+        }
+    }
+    let far = |lob| {
+        let from = [0., 60., 0.];
+        let mut n = Nade::throw(1, 0, false, from, &Input::default(), lob, [0.; 3]);
+        while n.step(&MAPS[0]) != Act::Burst {}
+        length(sub(n.p, from))
+    };
+    assert!(far(false) > far(true) + 3., "{} {}", far(false), far(true));
+}
+#[test]
+fn an_explosion_fades_with_distance_and_cover_stops_it() {
+    let hurt = |dist: f32| {
+        let mut g = setup();
+        place(&mut g, 0, [20., 0., 18.]);
+        place(&mut g, 1, [2., 0., 5.]);
+        lay(&mut g, 0, false, [2., 0.07, 5. - dist]);
+        let seen = settle(&mut g);
+        assert_eq!(seen.iter().filter(|e| e.kind == 8).count(), 1);
+        100 - them(&g).hp
+    };
+    assert_eq!(hurt(0.8), 100);
+    assert!((40..80).contains(&hurt(3.)), "{}", hurt(3.));
+    assert!((1..30).contains(&hurt(5.5)), "{}", hurt(5.5));
+    assert_eq!(hurt(7.), 0);
+    // The wall by the middle arch is 1.4 m thick.
+    let mut g = setup();
+    place(&mut g, 0, [20., 0., 18.]);
+    place(&mut g, 1, [4.2, 0., 5.9]);
+    lay(&mut g, 0, false, [4.2, 0.07, 8.]);
+    assert_eq!(settle(&mut g).len(), 1);
+    assert_eq!(them(&g).hp, 100);
+}
+#[test]
+fn an_explosion_spares_teammates_but_not_the_thrower() {
+    let mut g = seats([1, 1, 2]);
+    place(&mut g, 0, [2., 0., 5.]);
+    place(&mut g, 1, [2., 0., 3.]);
+    place(&mut g, 2, [3., 0., 4.]);
+    lay(&mut g, 0, false, [2., 0.07, 4.]);
+    settle(&mut g);
+    assert_eq!(them(&g).hp, 100);
+    assert_eq!(g.players[2].as_ref().unwrap().hp, 0);
+    assert_eq!(me(&g).hp, 0);
+    // The opponent counts, the thrower's own death does not.
+    assert_eq!((me(&g).stats.kills, me(&g).stats.deaths), (1, 1));
+    assert_eq!(g.score, [1, 0]);
+}
+#[test]
+fn smoke_opens_where_it_rests_and_clears() {
+    let mut g = setup();
+    place(&mut g, 0, [2., 0., 5.]);
+    drive(&mut g, 0, 4, 20);
+    drive(&mut g, SLASH, 4, 1);
+    assert_eq!(g.events[0].info, 4);
+    let mut opened = None;
+    for _ in 0..400 {
+        g.step();
+        if let Some(e) = g.events.iter().find(|e| e.kind == 11) {
+            opened = Some(e.end);
+            break;
+        }
+    }
+    assert!(opened.unwrap()[1] < 0.1);
+    let frame = Frame::new(&g, 6400);
+    let b = Encoder::default().encode(&frame, 0);
+    assert_eq!([b[89], b[92], b[93]], [1, 2, 0]);
+    for _ in 0..R.throw.cloud - 1 {
+        g.step()
+    }
+    assert_eq!(g.nades.len(), 1);
+    g.step();
+    assert!(g.nades.is_empty());
+    assert_eq!([me(&g).hp, them(&g).hp], [100, 100]);
+}
+#[test]
+fn grenades_leave_with_their_owner_and_the_round() {
+    let mut g = setup();
+    lay(&mut g, 1, true, [2., 0.07, 5.]);
+    g.leave(1);
+    assert!(g.nades.is_empty());
+    // A room holds ten clouds at most.
+    for _ in 0..14 {
+        lay(&mut g, 0, true, [2., 0.07, 5.])
+    }
+    for _ in 0..150 {
+        g.step()
+    }
+    assert_eq!(g.nades.iter().filter(|n| n.open).count(), 10);
+    assert_eq!(g.nades.len(), 10);
+    g.remaining = 1;
+    g.step();
+    assert!(g.nades.is_empty());
 }

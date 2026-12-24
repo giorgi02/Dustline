@@ -20,6 +20,17 @@
     "rise": 4,
     "ticks": 9
   },
+  "throw": {
+    "wind": 8,
+    "far": 17,
+    "near": 8,
+    "lift": 0.14,
+    "gravity": 14,
+    "bounce": 0.42,
+    "size": 0.06,
+    "fuse": 102,
+    "cloud": 768
+  },
   "slash": {
     "damage": 45,
     "interval": 30,
@@ -62,6 +73,30 @@
       "kick": 0,
       "spread": 0,
       "range": 2.15
+    },
+    {
+      "name": "Frag",
+      "speed": 6.6,
+      "damage": 130,
+      "interval": 36,
+      "mag": 1,
+      "reserve": 0,
+      "reload": 0,
+      "kick": 0,
+      "spread": 0,
+      "range": 6.5
+    },
+    {
+      "name": "Smoke",
+      "speed": 6.6,
+      "damage": 0,
+      "interval": 36,
+      "mag": 1,
+      "reserve": 0,
+      "reload": 0,
+      "kick": 0,
+      "spread": 0,
+      "range": 3.2
     }
   ]
 }

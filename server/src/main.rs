@@ -1,4 +1,5 @@
 mod game;
+mod nade;
 mod net;
 mod protocol;
 #[cfg(test)]

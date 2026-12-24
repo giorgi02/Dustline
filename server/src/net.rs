@@ -60,14 +60,12 @@ fn simulate(room: Room) {
         let (effects, frame) = {
             let mut g = room.game.lock().unwrap();
             g.step();
-            // Move a small batch out of the lock before waking any network tasks.
-            let mut batch = [Event::default(); N * 3];
-            let count = g.events.len();
-            batch[..count].copy_from_slice(&g.events);
+            // Copy the batch out of the lock before waking any network tasks.
+            let batch = g.events.clone();
             let frame = (publish && g.count() > 0).then(|| Arc::new(Frame::new(&g, rate)));
-            ((batch, count), frame)
+            (batch, frame)
         };
-        for e in &effects.0[..effects.1] {
+        for e in &effects {
             let _ = room.effects.send(event(e).into());
         }
         if let Some(frame) = frame {
@@ -271,7 +269,7 @@ pub async fn run() {
         Room {
             game: Arc::new(Mutex::new(game)),
             frames: watch::channel(Default::default()).0,
-            effects: broadcast::channel(128).0,
+            effects: broadcast::channel(512).0,
             stop: stop.clone(),
             limit: limit.clone(),
             fps,

@@ -27,6 +27,28 @@ export const slash: Track = [
   at(465),
 ]
 
+/** A grenade at rest, upright in the hand. */
+const carry = [0.17, -0.15, -0.37, 1.05, 0.2, -0.25]
+// The server lets go 125 ms after the click. The empty hand then drops out of view until the next weapon.
+/** Over the shoulder and far. */
+export const toss: Track = [
+  [0, ...carry],
+  [68, 0.245, -0.05, -0.27, 1.55, 0.05, -0.35],
+  [125, 0.12, 0.005, -0.5, 0.75, 0.12, -0.25],
+  [195, 0.03, -0.13, -0.54, 0.1, 0.25, -0.2],
+  [350, 0.1, -0.52, -0.42, 0.1, 0.25, -0.2],
+]
+/** Underhand and short. */
+export const lob: Track = [
+  [0, ...carry],
+  [68, 0.2, -0.2, -0.3, 0.7, 0.15, -0.2],
+  [125, 0.14, -0.11, -0.49, 1.2, 0.15, -0.2],
+  [200, 0.13, -0.05, -0.52, 1.6, 0.15, -0.2],
+  [370, 0.16, -0.52, -0.42, 1.2, 0.15, -0.2],
+]
+/** When the grenade has left the hand, in milliseconds after the click. */
+export const release = 125
+
 /**
  * Reads a track at a time in its own unit. The cubic passes through every key without
  * overshooting it, so speed carries through a strike and a turning point eases.
@@ -60,10 +82,11 @@ const [idle, back, thrust, open, cut] = [0, 1, 2, 3, 4]
 const strikes = {
   stab: [[0, idle], [60, back], [135, thrust], [185, thrust], [400, idle]],
   slash: [[0, idle], [80, open], [200, cut], [250, cut], [465, idle]],
+  toss: [[0, idle], [85, open], [190, thrust], [260, thrust], [520, idle]],
 }
 /** The two poses to mix at this time and the share of the second, or nothing once the strike is over. */
-export function strikePose(slashing: boolean, time: number) {
-  return blend(slashing ? strikes.slash : strikes.stab, time)
+export function strikePose(slashing: boolean, time: number, slot = 2) {
+  return blend(slot > 2 ? strikes.toss : slashing ? strikes.slash : strikes.stab, time)
 }
 /** Reads a list of times and poses in the same way. */
 export function blend(keys: number[][], time: number) {

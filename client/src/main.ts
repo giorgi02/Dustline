@@ -10,12 +10,12 @@ import {
   type Snapshot,
   type Vec,
 } from './protocol.ts'
-import { keep, predict, slashes, setMap, maps, R } from './physics.ts'
+import { keep, predict, slashes, usable, setMap, maps, R } from './physics.ts'
 import { View } from './render.ts'
 import { loadArmory, loadCharacters } from './models.ts'
 import { half, seats, sides } from './teams.ts'
 import { setupPreview } from './preview.ts'
-import { Sound } from './audio.ts'
+import { Sound, cues, voice } from './audio.ts'
 import { $, text, prefs, options, hud, feedback } from './ui.ts'
 
 const canvas = $('arena') as HTMLCanvasElement,
@@ -44,8 +44,8 @@ let body: Body,
   pulses = 0,
   tab = false,
   requested = 0,
-  // The weapon held before this one, which Q returns to.
-  previous = 1,
+  // Weapons by when they were last held. Q returns to the first other one.
+  recent = [0, 1],
   yaw = 0,
   pitch = 0
 let lastTick = 0,
@@ -73,6 +73,7 @@ let dragLook = false,
   lockWorked = false
 const playing = () => connected && (locked() || dragLook)
 const clock = () => performance.now()
+const last = () => recent.find((slot) => slot !== gun.slot && usable(gun, slot)) ?? 0
 const resize = () => view?.resize(prefs.fov, prefs.quality, prefs.resolution, prefs.effects)
 const volume = () => sound.volume(prefs.muted ? 0 : (prefs.master * prefs.sfx) / 10000)
 options(() => {
@@ -248,14 +249,15 @@ function key(e: KeyboardEvent) {
       if (![...heldKeys].some((code) => keys[code] === bit)) flags &= ~bit
     }
   }
-  if (/^Digit[123]$/.test(e.code)) {
+  if (/^Digit[1-5]$/.test(e.code)) {
     e.preventDefault()
-    if (pressed) requested = Number(e.code.slice(-1)) - 1
+    const slot = Number(e.code.slice(-1)) - 1
+    if (pressed && state && usable(gun, slot)) requested = slot
   }
   if (e.code === 'KeyQ') {
     e.preventDefault()
     // A choice still waiting for a cooldown is taken back, as if it had already been drawn.
-    if (pressed && !e.repeat && state) requested = requested === gun.slot ? previous : gun.slot
+    if (pressed && !e.repeat && state) requested = requested === gun.slot ? last() : gun.slot
   }
 }
 window.addEventListener('keydown', key)
@@ -291,7 +293,10 @@ window.addEventListener(
       e.preventDefault()
       // Browsers turn the wheel sideways while Shift, the walk key, is held.
       const turn = e.deltaY || e.deltaX
-      if (turn) requested = (requested + (turn > 0 ? 1 : 2)) % 3
+      if (!turn || !state) return
+      const count = R.weapons.length
+      do requested = (requested + (turn > 0 ? 1 : count - 1)) % count
+      while (!usable(gun, requested))
     }
   },
   { passive: false },
@@ -310,17 +315,18 @@ function fixed() {
     pulses = 0
     return false
   }
+  // A thrown grenade leaves the hand empty, which then takes up the last weapon.
+  if (!usable(gun, requested)) requested = usable(gun, gun.slot) ? gun.slot : last()
   const cmd = { seq: ++seq >>> 0, flags: flags | pulses, yaw, pitch, weapon: requested }
   send(input(cmd))
   pending.push(cmd)
-  const held = gun.slot
   const action = predict(body, gun, cmd)
-  if (action === 3) previous = held
+  if (action === 3) recent = [gun.slot, ...recent.filter((slot) => slot !== gun.slot)]
   pulses = keep(pulses, action, gun, requested)
   if (action) {
     const slash = action === 1 && slashes(gun.slot, cmd.flags)
-    sound.play(action, gun.slot + (slash ? 1 : 0), undefined, id)
-    if (action === 1 && gun.slot === 2) view!.strike = { slash, time: clock() }
+    sound.play(action, action === 1 ? voice(gun.slot, slash) : gun.slot, undefined, id)
+    if (action === 1 && gun.slot >= 2) view!.strike = { slash, time: clock() }
     else if (action === 1) view!.lastFire = clock()
   }
   return true
@@ -354,7 +360,7 @@ function reconcile(s: Snapshot) {
     yaw = me.yaw
     pitch = me.pitch
     requested = me.slot
-    previous = me.slot ? 0 : 1
+    recent = me.slot ? [me.slot, 0] : [0, 1]
     pulses = 0
     view!.lastFire = view!.strike.time = -1000
     at = s.tick - 4
@@ -443,16 +449,19 @@ function start(name: string, side: number) {
     if (packet.type === 131) reconcile(packet)
     if (packet.type === 132 && state) {
       const e = packet
-      const cut = e.kind === 7
-      if (cut) sound.play(e.victim === 255 ? 12 : 11, 0, e.end)
-      else if (e.actor !== id || e.kind >= 4)
-        sound.play(e.kind, e.weapon + (e.info & 4 ? 1 : 0), e.actor === id ? undefined : e.start, e.actor)
+      const cut = e.kind === 7,
+        at = cues[e.kind]
+      if (e.kind === 8) view!.blast(e.end)
+      if (at) sound.play(at, 0, e.end)
+      else if (cut) sound.play(e.victim === 255 ? 12 : 11, 0, e.end)
+      else if (e.kind !== 9 && (e.actor !== id || e.kind >= 4))
+        sound.play(e.kind, e.kind === 1 ? voice(e.weapon, !!(e.info & 4)) : e.weapon, e.actor === id ? undefined : e.start, e.actor)
       if (e.kind === 2 || e.kind === 3) view!.reloading[e.actor] = e.kind === 2 ? clock() : -Infinity
-      if (e.kind === 1 || cut) {
+      if (e.kind === 1 || cut || e.kind === 9) {
         view!.effect(e, e.actor === id, e.victim === id)
-        if (e.actor === id && e.victim !== 255) sound.play(7)
+        if (e.actor === id && e.victim !== 255 && e.victim !== id) sound.play(7)
         if (e.victim === id && e.info & 2) sound.play(9)
-        if (e.victim === 255 && e.weapon !== 2) sound.play(8, 0, e.end)
+        if (e.victim === 255 && e.weapon < 2) sound.play(8, 0, e.end)
         feedback(e, state, id, yaw)
       }
     }

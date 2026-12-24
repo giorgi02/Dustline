@@ -2,7 +2,7 @@ import * as T from 'three'
 import { clone } from 'three/examples/jsm/utils/SkeletonUtils.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { R } from './physics.ts'
-import { strikePose } from './melee.ts'
+import { release, strikePose } from './melee.ts'
 import { reloadPose, reloads } from './reload.ts'
 
 const V = T.Vector3,
@@ -284,8 +284,9 @@ export function operator(
   root.add(rig, shadow)
   const held = weapons.map((weapon, i) => {
     const w = weapon.clone()
-    mounts[i].decompose(w.position, w.quaternion, w.scale)
-    ;(i === 2 ? fist : chest).add(w)
+    // The grenades are held like the knife.
+    mounts[Math.min(i, 2)].decompose(w.position, w.quaternion, w.scale)
+    ;(i >= 2 ? fist : chest).add(w)
     return w
   })
   const magazines = apart.map(({ magazine }, i) => {
@@ -338,28 +339,29 @@ export function operator(
       selected = -1
     }
     if (slot !== selected) {
-      for (const { joint, q } of arms[slot]) joint.quaternion.copy(q)
+      for (const { joint, q } of arms[Math.min(slot, 2)]) joint.quaternion.copy(q)
       held.forEach((w, i) => (w.visible = i === slot))
       selected = slot
     }
     if (striking) {
       clock += dt * 1000
       // A weapon change ends a strike early. Its own arms are already in place then.
-      const step = slot === 2 ? strikePose(slash, clock) : undefined
+      const step = slot >= 2 ? strikePose(slash, clock, slot) : undefined
+      if (slot > 2 && clock > release) held[slot].visible = false
       if (step)
         arms[2 + step.from].forEach(({ joint, q }, i) =>
           joint.quaternion.slerpQuaternions(q, arms[2 + step.to][i].q, step.mix),
         )
       else {
         striking = false
-        if (slot === 2) for (const { joint, q } of arms[2]) joint.quaternion.copy(q)
+        if (slot >= 2) for (const { joint, q } of arms[2]) joint.quaternion.copy(q)
       }
     }
     const step = reload && slot < 2 ? reloadPose(reloads[slot], reload) : undefined
     if (step) {
       const at = (i: number) => arms[i ? 2 + knifePoses.length + slot * 3 + i - 1 : slot]
       at(step.from).forEach(({ joint, q }, i) => joint.quaternion.slerpQuaternions(q, at(step.to)[i].q, step.mix))
-    } else if (reloading) for (const { joint, q } of arms[slot]) joint.quaternion.copy(q)
+    } else if (reloading) for (const { joint, q } of arms[Math.min(slot, 2)]) joint.quaternion.copy(q)
     if (step || reloading)
       magazines.forEach((m, i) => {
         const { take, seat } = reloads[i]
