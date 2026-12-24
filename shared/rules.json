@@ -14,8 +14,14 @@
   "maxSpeed": 9,
   "switch": 18,
   "headshot": 3.5,
+  "blade": {
+    "width": 0.15,
+    "drop": 0.35,
+    "rise": 4,
+    "ticks": 9
+  },
   "slash": {
-    "damage": 40,
+    "damage": 45,
     "interval": 30,
     "range": 1.95,
     "arc": 0.36

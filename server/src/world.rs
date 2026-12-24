@@ -21,6 +21,18 @@ pub struct Rules {
     pub headshot: f32,
     pub weapons: [Weapon; 3],
     pub slash: Slash,
+    pub blade: Blade,
+}
+/// The solid part of a knife attack, which stays out for `ticks`.
+#[derive(Deserialize)]
+pub struct Blade {
+    /// How far it reaches to each side of its line.
+    pub width: f32,
+    /// How far the arm behind it hangs below the eyes.
+    pub drop: f32,
+    /// Ticks until a stab is fully extended.
+    pub rise: u8,
+    pub ticks: u8,
 }
 /// The knife's second attack. It sweeps `arc` radians to each side of the aim.
 #[derive(Deserialize)]

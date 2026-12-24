@@ -139,6 +139,32 @@ export function handling(rate: number, kind: number) {
   return level(filter(out, rate, 'low', 6500), [0.24, 0.32, 0.34][kind], rate)
 }
 
+/** The knife landing: a dull wet thud in a body, or a hard ring and falling grit on a wall. */
+export function impact(rate: number, wall: boolean) {
+  const seconds = wall ? 0.26 : 0.2
+  const out = level(
+    filter(
+      noise(rate, seconds, (t) => (wall ? hit(t, 0.0005, 0.012) + 0.25 * hit(t - 0.03, 0.01, 0.05) : hit(t, 0.002, 0.03))),
+      rate,
+      'band',
+      wall ? 2300 : 620,
+    ),
+    wall ? 0.5 : 1,
+  )
+  if (wall) {
+    clack(out, rate, 0, 2350, 0.035, 0.7)
+    clack(out, rate, 0.004, 760, 0.012, 0.5)
+  } else {
+    let phase = 0
+    for (let i = 0; i < out.length; i++) {
+      const t = i / rate
+      phase += (2 * Math.PI * (75 + 90 * Math.exp(-t / 0.02))) / rate
+      out[i] += 0.8 * Math.sin(phase) * hit(t, 0.001, 0.04)
+    }
+  }
+  return level(filter(out, rate, 'low', wall ? 7500 : 3500), wall ? 0.36 : 0.5, rate)
+}
+
 /**
  * Air over the blade: noise that swells and brightens towards the middle of the strike.
  * A slash moves more air for longer than a stab.

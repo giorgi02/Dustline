@@ -5,7 +5,7 @@ export type Track = number[][]
 const rest = [0.158, -0.128, -0.37, 0.4, 0.36, -0.3]
 const at = (time: number) => [time, ...rest]
 
-// The server resolves a strike on the tick of the click, so both attacks wind up for only a few
+// On the server the blade is out from the tick of the click, so both attacks wind up for only a few
 // frames, land fast and spend most of their cooldown on the way back.
 /** Drive the point into the crosshair, hold it there for a moment, then yank it out. */
 export const stab: Track = [

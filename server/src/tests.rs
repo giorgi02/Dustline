@@ -304,45 +304,154 @@ fn body_occlusion_and_melee_range() {
     drive(&mut g, FIRE, 2, 1);
     assert_eq!(them(&g).hp, 45);
 }
+/// Clicks once with the knife and returns its contacts, each with the ticks since the click.
+fn cut(g: &mut Game, flags: u16) -> Vec<(u32, Event)> {
+    let mut contacts = vec![];
+    for t in 0..R.blade.ticks as u32 {
+        drive(g, if t == 0 { flags } else { 0 }, 2, 1);
+        contacts.extend(g.events.iter().filter(|e| e.kind == 7).map(|e| (t, *e)))
+    }
+    contacts
+}
+/// Puts a knife in the first player's hand, ready to strike, and an opponent somewhere.
+fn face(g: &mut Game, p: V) {
+    place(g, 0, [2., 0., 5.]);
+    place(g, 1, p);
+    drive(g, 0, 2, 40);
+}
 #[test]
 fn knife_stabs_with_one_button_and_slashes_with_the_other() {
     let mut g = setup();
-    let ready = |g: &mut Game, p: V| {
-        place(g, 0, [2., 0., 5.]);
-        place(g, 1, p);
-        drive(g, 0, 2, 32);
-    };
     // A target beside the aim is out of the stab's line but inside the sweep of the slash.
     let beside = [2.62, 0., 3.7];
-    ready(&mut g, beside);
+    face(&mut g, beside);
     drive(&mut g, FIRE, 2, 1);
-    assert_eq!((g.events[0].victim, g.events[0].info), (NONE, 0));
+    assert_eq!((g.events[0].kind, g.events[0].info), (1, 0));
     assert_eq!(me(&g).guns.delay, R.weapons[2].interval);
-    ready(&mut g, beside);
+    face(&mut g, beside);
+    assert!(cut(&mut g, FIRE).is_empty());
+    face(&mut g, beside);
     drive(&mut g, SLASH, 2, 1);
-    assert_eq!((g.events[0].victim, g.events[0].info & 4), (1, 4));
-    assert_eq!(them(&g).hp, 60);
+    assert_eq!((g.events[0].kind, g.events[0].info), (1, 4));
     assert_eq!(me(&g).guns.delay, R.slash.interval);
     // Held, it repeats when its own cooldown ends.
     drive(&mut g, SLASH, 2, R.slash.interval as u32 - 1);
-    assert_eq!(them(&g).hp, 60);
-    drive(&mut g, SLASH, 2, 1);
-    assert_eq!(them(&g).hp, 20);
+    assert_eq!(them(&g).hp, 55);
+    drive(&mut g, SLASH, 2, R.blade.ticks as u32);
+    assert_eq!(them(&g).hp, 10);
     // The stab reaches further, and wins when both buttons are down.
     let far = [2., 0., 2.7];
-    ready(&mut g, far);
-    drive(&mut g, SLASH, 2, 1);
-    assert_eq!(them(&g).hp, 100);
-    ready(&mut g, far);
-    drive(&mut g, FIRE | SLASH, 2, 1);
-    assert_eq!((them(&g).hp, g.events[0].info & 4), (45, 0));
-    // The sweep does not reach behind the player, and the guns ignore the button.
-    ready(&mut g, [2., 0., 6.2]);
-    drive(&mut g, SLASH, 2, 1);
-    assert_eq!(them(&g).hp, 100);
+    face(&mut g, far);
+    assert!(cut(&mut g, SLASH).is_empty());
+    let hits = cut(&mut { face(&mut g, far); g }, FIRE | SLASH);
+    assert_eq!((hits.len(), hits[0].1.victim, hits[0].1.info), (1, 1, 0));
+    // Neither reaches behind the player, even with the bodies inside each other.
+    let mut g = setup();
+    for behind in [[2., 0., 6.2], [2., 0., 5.1]] {
+        for flags in [FIRE, SLASH] {
+            face(&mut g, behind);
+            assert!(cut(&mut g, flags).is_empty())
+        }
+    }
+    // The guns ignore the second button.
     drive(&mut g, 0, 0, 60);
     drive(&mut g, SLASH, 0, 10);
     assert_eq!(me(&g).guns.ammo[0], 30);
+}
+#[test]
+fn any_two_knife_hits_kill_unless_both_are_slashes() {
+    for (attacks, hp) in [
+        ([FIRE, FIRE], 0),
+        ([FIRE, SLASH], 0),
+        ([SLASH, FIRE], 0),
+        ([SLASH, SLASH], 10),
+    ] {
+        let mut g = setup();
+        face(&mut g, [2., 0., 3.8]);
+        let first = cut(&mut g, attacks[0]);
+        drive(&mut g, 0, 2, 30);
+        let second = cut(&mut g, attacks[1]);
+        assert_eq!((first.len(), second.len(), them(&g).hp), (1, 1, hp));
+        // The knife has no headshots, so bit 0 stays clear. Bit 1 marks the kill.
+        assert_eq!(first[0].1.info & 3, 0);
+        assert_eq!(second[0].1.info & 3, if hp == 0 { 2 } else { 0 });
+        assert_eq!(me(&g).stats.kills, (hp == 0) as u16);
+    }
+}
+#[test]
+fn blade_travels_and_meets_bodies_that_cross_it() {
+    // A stab needs time to reach a distant body and a slash to come round to it.
+    for (z, tick) in [(4.3, 0), (3.4, 2), (2.6, 3)] {
+        let mut g = setup();
+        face(&mut g, [2., 0., z]);
+        assert_eq!(cut(&mut g, FIRE)[0].0, tick, "{z}")
+    }
+    let mut g = setup();
+    for (x, early) in [(2.5, true), (1.5, false)] {
+        face(&mut g, [x, 0., 3.6]);
+        assert_eq!(cut(&mut g, SLASH)[0].0 < 3, early)
+    }
+    // The opponent is out of line at the click and runs into the blade while it is out.
+    face(&mut g, [2.9, 0., 3.4]);
+    let mut hit = false;
+    for t in 0..R.blade.ticks {
+        g.players[1].as_mut().unwrap().body.p[0] -= 0.12;
+        drive(&mut g, if t == 0 { FIRE } else { 0 }, 2, 1);
+        hit |= g.events.iter().any(|e| e.kind == 7 && e.victim == 1);
+        assert!(t > 3 || !hit)
+    }
+    assert!(hit);
+    // It also meets a crouched body under a level aim, and one hit is all an attack does.
+    for flags in [FIRE, SLASH] {
+        face(&mut g, [2., 0., 3.7]);
+        let mut contacts = 0;
+        for t in 0..R.blade.ticks {
+            let p = g.players[1].as_mut().unwrap();
+            assert!(p.enqueue(cmd(p.last + 1, 32, 0)));
+            drive(&mut g, if t == 0 { 0 } else { flags }, 2, 1);
+            assert!(them(&g).body.duck);
+            contacts += g.events.iter().filter(|e| e.kind == 7).count()
+        }
+        assert_eq!(contacts, 1);
+    }
+}
+#[test]
+fn walls_stop_the_blade_and_ring_once() {
+    // Somewhere to face a wall too wide to reach around.
+    let map = &MAPS[0];
+    let towards = |p: V, a: f32| map.trace(eye(p, false), [a.sin(), 0., -a.cos()]) * a.cos();
+    let ahead = |p: V| towards(p, 0.);
+    let spot = (0..40)
+        .flat_map(|x| (0..40).map(move |z| [x as f32 - 20., 0., z as f32 - 20.]))
+        .find(|&p| {
+            map.clear(p, R.height)
+                && (0.6..1.2).contains(&ahead(p))
+                && (-9..=9).all(|a| (towards(p, a as f32 * 0.1) - ahead(p)).abs() < 0.001)
+        })
+        .unwrap();
+    for flags in [FIRE, SLASH] {
+        let mut g = setup();
+        place(&mut g, 0, spot);
+        // Behind the face of the wall, within reach if nothing were in between.
+        place(&mut g, 1, [spot[0], 0., spot[2] - ahead(spot) - 0.5]);
+        drive(&mut g, 0, 2, 20);
+        let contacts = cut(&mut g, flags);
+        assert_eq!((contacts.len(), contacts[0].1.victim), (1, NONE));
+        assert_eq!(them(&g).hp, 100);
+    }
+}
+#[test]
+fn an_eliminated_player_drops_the_attack() {
+    let mut g = setup();
+    face(&mut g, [2., 0., 2.7]);
+    drive(&mut g, FIRE, 2, 1);
+    let p = g.players[0].as_mut().unwrap();
+    p.hp = 0;
+    p.wake = g.tick + 100;
+    for _ in 0..20 {
+        g.step()
+    }
+    assert_eq!(them(&g).hp, 100);
 }
 #[test]
 fn rewind_uses_full_rtt_and_bounded_history() {
@@ -577,7 +686,7 @@ fn teammates_are_spared_and_the_team_scores() {
     g.leave(2);
     place(&mut g, 1, [2., 0., 3.8]);
     drive(&mut g, 0, 2, 32);
-    drive(&mut g, FIRE, 2, 1);
+    assert!(cut(&mut g, FIRE).iter().all(|(_, e)| e.victim == NONE));
     assert_eq!(them(&g).hp, 100);
     // Team points outlive the scorer until the next round.
     g.leave(0);

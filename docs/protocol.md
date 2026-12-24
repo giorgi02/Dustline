@@ -24,7 +24,7 @@ Input bits 0 through 9 mean forward, back, left, right, jump, duck, walk, primar
 | 132 Effect | 18 | u8 kind, u8 actor, u8 weapon, u8 victim or 255 for none, u8 info, 3 × i16 origin cm, 3 × i16 endpoint cm |
 | 255 Refused | 2 | u8 reason, 1 invalid nickname or side, 2 room full, 3 team full |
 
-Effects are 1 shot or knife strike, 2 reload, 3 switch, 4 step, 5 jump and 6 land. For a shot, info bit 0 denotes head contact, bit 1 elimination and bit 2 a knife slash instead of a stab. The endpoint is the first surface, victim intersection or maximum range. Non-shot endpoints are unused. Death, ammo and scores remain recoverable from state even if a slow receiver misses an effect.
+Effects are 1 shot or knife strike, 2 reload, 3 switch, 4 step, 5 jump, 6 land and 7 knife contact. For a shot, info bit 0 denotes head contact, bit 1 elimination and bit 2 a knife slash instead of a stab. The endpoint is the first surface, victim intersection or maximum range. A knife strike is sent at the click without a victim. If the blade then touches an opponent or a wall, a contact follows with the same info bits, the victim or 255 for a wall, and the point it touched. Non-shot endpoints are unused. Death, ammo and scores remain recoverable from state even if a slow receiver misses an effect.
 
 ## State layout
 

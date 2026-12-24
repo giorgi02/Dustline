@@ -54,6 +54,10 @@ export class View {
   effects = Array.from({ length: 48 }, () => ({
     mesh: new T.Mesh(new T.IcosahedronGeometry(0.032), new T.MeshBasicMaterial()),
     time: 0,
+    /** Milliseconds of remaining life at which the particle has its full size. */
+    fade: 75,
+    v: new T.Vector3(),
+    fall: 0,
   }))
   cursor = 0
   lastFire = -1
@@ -61,6 +65,10 @@ export class View {
   strike = { slash: false, time: -1000 }
   /** When each remote player last began a reload that nothing has cut short. */
   reloading = Array.from({ length: seats }, () => -Infinity)
+  /** When a knife last hit the local player, and from which side. */
+  jolt = { time: -1000, side: 1 }
+  /** Eased running speed as a share of the knife's. */
+  pace = 0
   swap = -1
   bob = 0
   eye = 0
@@ -131,13 +139,43 @@ export class View {
       innerHeight,
     )
   }
-  effect(e: Shot, own: boolean) {
+  /** A burst of droplets or grit that flies off the point a knife touched. */
+  burst(e: Shot) {
+    const blood = e.victim !== 255
+    const away = new T.Vector3().fromArray(e.end).sub(this.reach.fromArray(e.start)).normalize()
+    for (let i = 0; i < (blood ? 18 : 10); i++) {
+      const f = this.effects[this.cursor++ % this.effects.length]
+      f.time = performance.now() + 280 + Math.random() * 220
+      f.fade = blood ? 420 : 800
+      f.fall = 9
+      f.mesh.position.fromArray(e.end)
+      f.mesh.material.color.set(blood ? (i % 3 ? 0x8e0d0d : 0xb81a14) : i % 3 ? 0xc9a274 : 0xffe2a0)
+      f.v.set(Math.random() - 0.5, Math.random() * 0.8, Math.random() - 0.5).multiplyScalar(2.6)
+      // Both come back off the surface, or the body and the wall would hide them.
+      f.v.addScaledVector(away, blood ? -0.9 : -1.3)
+    }
+  }
+  effect(e: Shot, own: boolean, hurt: boolean) {
+    if (e.kind === 7) {
+      if (hurt) {
+        const side = (e.start[0] - this.cam.position.x) * Math.cos(this.cam.rotation.y) -
+          (e.start[2] - this.cam.position.z) * Math.sin(this.cam.rotation.y)
+        this.jolt = { time: performance.now(), side: side < 0 ? -1 : 1 }
+      } else {
+        if (e.victim !== 255) for (const model of this.people[e.victim]) model?.flinch()
+        if (this.fx) this.burst(e)
+      }
+      return
+    }
     if (e.kind === 1 && e.weapon === 2 && !own)
       for (const model of this.people[e.actor]) model?.strike(!!(e.info & 4))
     if (!this.fx || e.kind !== 1 || e.weapon === 2) return
     for (let i = own ? 1 : 0; i <= 3; i++) {
       const f = this.effects[this.cursor++ % this.effects.length]
       f.time = performance.now() + (i === 0 ? 58 : 190)
+      f.fade = 75
+      f.fall = 0
+      f.v.set(0, 0.42, 0)
       f.mesh.position.fromArray(i === 0 ? e.start : e.end)
       f.mesh.material.color.set(i === 0 ? 0xffc039 : e.victim === 255 ? 0xd2a476 : 0xb52915)
       if (i) {
@@ -242,6 +280,7 @@ export class View {
     const stance = hp || !life ? (b.duck ? R.duck : R.height) - 0.19 : 0.42,
       ease = Math.min(1, dt * (hp ? 26 : 8))
     if (this.life !== life) {
+      this.jolt.time = -1000
       this.stance = stance
       this.eye = stance + b.p[1]
     }
@@ -254,13 +293,17 @@ export class View {
     // The sky dome travels with the camera, so no map outgrows it.
     this.town.sky.position.copy(cam.position)
     // Recoil at the pitch limit must not tip the camera over the vertical.
-    cam.rotation.set(Math.min(pitch + gun.recoil, Math.PI / 2 - 0.01), yaw, 0, 'YXZ')
+    // A knife wound tips the head aside. It only rolls, so the crosshair stays true.
+    const pain = Math.max(0, 1 - (now - this.jolt.time) / 340)
+    const jolt = Math.sin(Math.PI * pain ** 2)
+    cam.rotation.set(Math.min(pitch + gun.recoil, Math.PI / 2 - 0.01), yaw, jolt * 0.1 * this.jolt.side, 'YXZ')
     this.remote(history, at, id, dt, now)
     for (const f of this.effects) {
       f.mesh.visible = f.time > now
       if (f.mesh.visible) {
-        f.mesh.scale.setScalar((f.time - now) / 75)
-        f.mesh.position.y += dt * 0.42
+        f.mesh.scale.setScalar((f.time - now) / f.fade)
+        f.v.y -= f.fall * dt
+        f.mesh.position.addScaledVector(f.v, dt)
       }
     }
     r.clear()
@@ -274,6 +317,7 @@ export class View {
     }
     const run = b.ground ? speed(b) : 0
     this.bob += dt * run * 2
+    this.pace += (run / R.weapons[2].speed - this.pace) * Math.min(1, dt * 10)
     const kick = Math.max(0, 1 - (now - this.lastFire) / 115)
     const reload = progress(gun.reload, R.weapons[j].reload, lead)
     if (slide)
@@ -286,8 +330,20 @@ export class View {
       const breath = Math.sin(now * 0.0016)
       // The knife is drawn from below, the point rising last.
       const draw = change * change
-      g.position.set(x + swayX, y + swayY + breath * 0.0012 - draw * 0.24, z + draw * 0.06)
-      g.rotation.set(pitch + breath * 0.006 - draw * 0.9, yaw + draw * 0.5, roll - draw * 0.5)
+      // The arm pumps while running and settles for an attack.
+      const pump = this.pace * T.MathUtils.smoothstep(now - this.strike.time, 260, 520)
+      const swing = Math.sin(this.bob) * pump,
+        bounce = Math.cos(this.bob * 2) * pump
+      g.position.set(
+        x + swayX + swing * 0.02,
+        y + swayY + breath * 0.0012 - draw * 0.24 + bounce * 0.012 - pump * 0.012,
+        z + draw * 0.06 - swing * 0.028,
+      )
+      g.rotation.set(
+        pitch + breath * 0.006 - draw * 0.9 + bounce * 0.05 - pump * 0.08,
+        yaw + draw * 0.5 + swing * 0.09,
+        roll - draw * 0.5 + swing * 0.12,
+      )
       // The forearm keeps pointing at the elbow, so the wrist does the turning.
       g.updateMatrix()
       const aim = g.worldToLocal(this.reach.copy(elbow)).sub(arm.position).normalize()
@@ -308,6 +364,7 @@ export class View {
       if (reload > plan.take && reload < plan.seat) magazine!.matrix.multiplyMatrices(hand!.matrix, hold)
       magazine!.matrix.decompose(magazine!.position, magazine!.quaternion, magazine!.scale)
     }
+    g.position.y -= jolt * 0.035
     this.flash.visible = this.fx && j !== 2 && now - this.lastFire < 51
     if (this.flash.visible) {
       g.updateMatrix()

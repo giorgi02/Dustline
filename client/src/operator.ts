@@ -305,6 +305,11 @@ export function operator(
     velocity = 0,
     phase = 0,
     duck = 0
+  /** How much of the flinch from a knife is left. */
+  let hurt = 0
+  function flinch() {
+    hurt = 1
+  }
   let striking = false,
     reloading = false,
     slash = false,
@@ -329,6 +334,7 @@ export function operator(
       duck = crouched ? 1 : 0
       // Put the arms back in case the body was last seen in the middle of a strike.
       striking = false
+      hurt = 0
       selected = -1
     }
     if (slot !== selected) {
@@ -376,7 +382,9 @@ export function operator(
     const stride = Math.sin(phase * Math.PI * 2)
     const lift = ground ? moving * (Math.abs(stride) * 0.04 - 0.022) : 0
     hips.position.y = baseY + (lift - duck * (R.height - R.duck)) / scale
-    spine.quaternion.setFromAxisAngle(pitchAxis, pitch * 0.63 - duck * 0.09).multiply(rest)
+    hurt = Math.max(0, hurt - dt / 0.3)
+    const recoil = 0.24 * Math.sin(Math.PI * hurt ** 2)
+    spine.quaternion.setFromAxisAngle(pitchAxis, pitch * 0.63 - duck * 0.09 + recoil).multiply(rest)
     if (!ground || duck > 0.001) {
       const blend = ground ? duck : 1
       for (const { joint, q } of legs[ground ? 0 : 1]) {
@@ -387,5 +395,5 @@ export function operator(
     }
     shadow.visible = ground
   }
-  return { root, update, strike, died: 0, life: -1 }
+  return { root, update, strike, flinch, died: 0, life: -1 }
 }

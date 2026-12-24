@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import WebSocket from 'ws'
 import { once } from 'node:events'
 import { Decoder, join, input, scale } from '../src/protocol.ts'
-import { step, speed, predict, clear, setMap, maps, R } from '../src/physics.ts'
+import { step, speed, predict, keep, clear, setMap, maps, R } from '../src/physics.ts'
 import { sample, slash, stab, strikePose } from '../src/melee.ts'
 import { gripOf, palm, progress, reloadPose, reloads, slideAt } from '../src/reload.ts'
 import { Sound } from '../src/audio.ts'
@@ -125,6 +125,34 @@ test('prediction mirrors fire interval and magazine', () => {
     assert.equal(gun.delay, pace)
     for (let i = 0; i < pace; i++) predict(a, gun, { ...cmd(), weapon: 2 })
   }
+})
+test('a click during a knife cooldown lands as soon as it ends', () => {
+  const gun = { slot: 0, delay: 0, reload: 0, held: false, want: false, ammo: [30, 12, 0], reserve: [120, 60, 0], recoil: 0 }
+  const a = body(2, 0, -4)
+  // Runs one tick like the client does, with a tap that began in it.
+  let taps = 0
+  const tick = (tap = 0, weapon = 2) => {
+    const flags = taps | tap
+    const action = predict(a, gun, { ...cmd(flags), weapon })
+    taps = keep(flags, action, gun, weapon)
+    return action
+  }
+  // A click right after drawing waits for the draw, and strikes once.
+  assert.equal(tick(), 3)
+  const attacks = []
+  for (let i = 1; i <= 80; i++) if (tick(i === 3 ? 128 : 0) === 1) attacks.push(i)
+  assert.deepEqual(attacks, [R.switch])
+  // Clicks of either button at any pace attack at every chance.
+  for (const [flag, pace] of [[128, R.weapons[2].interval], [512, R.slash.interval]])
+    for (const every of [8, 13, 20]) {
+      const times = []
+      for (let i = 0; i < 400; i++) if (tick(i % every ? 0 : flag) === 1) times.push(i)
+      for (let i = 0; i < 60; i++) tick()
+      times.slice(1).forEach((t, i) => assert(t - times[i] < Math.max(pace, every) + 1, flag + ' ' + every))
+    }
+  // Guns keep a reload but no shot, and choosing another weapon drops everything.
+  assert.equal(keep(128 | 256 | 512, 0, { ...gun, slot: 1, delay: 5 }, 1), 256)
+  assert.equal(keep(128, 0, { ...gun, slot: 2, delay: 5 }, 0), 0)
 })
 test('knife animations start and end at rest, stay continuous and fit their cooldown', () => {
   for (const [track, slashing, ticks] of [[stab, false, R.weapons[2].interval], [slash, true, R.slash.interval]]) {

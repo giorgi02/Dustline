@@ -1,5 +1,5 @@
 import type { Vec } from './protocol.ts'
-import { shot, swing, footstep, handling } from './synth.ts'
+import { shot, swing, footstep, handling, impact } from './synth.ts'
 import { reloads } from './reload.ts'
 import { R } from './physics.ts'
 
@@ -65,6 +65,8 @@ export class Sound {
       }
       this.buffers[cue] = buffer
     }
+    // The knife in a body, then on a wall.
+    for (const wall of [0, 1]) this.buffers[11 + wall] = takes(1, () => impact(c.sampleRate, !!wall))[0]
   }
   volume(v: number) {
     if (this.master) this.master.gain.value = v

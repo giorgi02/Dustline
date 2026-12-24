@@ -112,6 +112,11 @@ export function step(b: Body, i: Input, weapon: number) {
 }
 /** The knife stabs with the primary button, which wins, and slashes with the secondary one. */
 export const slashes = (slot: number, flags: number) => slot === 2 && (flags & 640) === 512
+/** The taps to send again after a command: a reload or a knife attack pressed during a cooldown. */
+export function keep(taps: number, action: number, g: Gun, requested: number) {
+  if (action === 1 || !g.delay || requested !== g.slot) return 0
+  return taps & (g.slot === 2 ? 640 : 256)
+}
 export function predict(b: Body, g: Gun, i: Input) {
   g.delay = Math.max(0, g.delay - 1)
   g.recoil = Math.max(0, g.recoil - 0.0019)

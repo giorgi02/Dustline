@@ -10,7 +10,7 @@ import {
   type Snapshot,
   type Vec,
 } from './protocol.ts'
-import { predict, slashes, setMap, maps, R } from './physics.ts'
+import { keep, predict, slashes, setMap, maps, R } from './physics.ts'
 import { View } from './render.ts'
 import { loadArmory, loadCharacters } from './models.ts'
 import { half, seats, sides } from './teams.ts'
@@ -304,10 +304,10 @@ function fixed() {
     return false
   }
   const cmd = { seq: ++seq >>> 0, flags: flags | pulses, yaw, pitch, weapon: requested }
-  pulses = pulses & 256 && gun.delay && requested === gun.slot ? 256 : 0
   send(input(cmd))
   pending.push(cmd)
   const action = predict(body, gun, cmd)
+  pulses = keep(pulses, action, gun, requested)
   if (action) {
     const slash = action === 1 && slashes(gun.slot, cmd.flags)
     sound.play(action, gun.slot + (slash ? 1 : 0), undefined, id)
@@ -433,11 +433,13 @@ function start(name: string, side: number) {
     if (packet.type === 131) reconcile(packet)
     if (packet.type === 132 && state) {
       const e = packet
-      if (e.actor !== id || e.kind >= 4)
+      const cut = e.kind === 7
+      if (cut) sound.play(e.victim === 255 ? 12 : 11, 0, e.end)
+      else if (e.actor !== id || e.kind >= 4)
         sound.play(e.kind, e.weapon + (e.info & 4 ? 1 : 0), e.actor === id ? undefined : e.start, e.actor)
       if (e.kind === 2 || e.kind === 3) view!.reloading[e.actor] = e.kind === 2 ? clock() : -Infinity
-      if (e.kind === 1) {
-        view!.effect(e, e.actor === id)
+      if (e.kind === 1 || cut) {
+        view!.effect(e, e.actor === id, e.victim === id)
         if (e.actor === id && e.victim !== 255) sound.play(7)
         if (e.victim === id && e.info & 2) sound.play(9)
         if (e.victim === 255 && e.weapon !== 2) sound.play(8, 0, e.end)

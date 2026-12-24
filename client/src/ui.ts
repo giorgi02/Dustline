@@ -241,7 +241,7 @@ function flash(id: string, ms: number) {
   $(id).animate([{ opacity: 1 }, { opacity: 0 }], { duration: ms })
 }
 export function feedback(e: Shot, s: Snapshot, id: number, yaw: number) {
-  if (e.kind !== 1 || e.victim === 255) return
+  if ((e.kind !== 1 && e.kind !== 7) || e.victim === 255) return
   if (e.actor === id) {
     $('hit').style.setProperty('--c', e.info & 2 ? '#ff4928' : 'white')
     flash('hit', 220)
@@ -251,6 +251,12 @@ export function feedback(e: Shot, s: Snapshot, id: number, yaw: number) {
     $('direction').style.transform = 'translate(-50%,-50%) rotate(' + dir + 'rad)'
     flash('direction', 650)
     flash('hurt', 380)
+    if (e.kind === 7) {
+      // A slash leaves a long gash across the view, a stab a short one.
+      $('cut').style.transform =
+        'translate(-50%,-50%) rotate(' + (e.info & 4 ? '-28deg)' : '64deg) scale(0.45, 1.5)')
+      flash('cut', 520)
+    }
   }
   if (e.info & 2) {
     const name = (n: number) => {

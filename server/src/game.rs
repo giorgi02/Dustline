@@ -107,6 +107,16 @@ impl Guns {
         0
     }
 }
+/// A knife attack under way. It ends at the first opponent it touches.
+#[derive(Clone, Copy)]
+struct Strike {
+    slash: bool,
+    age: u8,
+    /// How long the latest command was queued.
+    wait: u8,
+    /// Whether it has already hit a wall.
+    scraped: bool,
+}
 #[derive(Default)]
 pub struct Player {
     pub stats: Stats,
@@ -131,6 +141,7 @@ pub struct Player {
     slack: u8,
     /// Command and body behind the latest shot, and how long that command was queued.
     shot: (Input, Body, u8),
+    strike: Option<Strike>,
 }
 impl Player {
     pub fn enqueue(&mut self, i: Input) -> bool {
@@ -220,6 +231,24 @@ fn target(o: V, d: V, b: Body) -> (f32, bool) {
         [x + 0.31, h - 0.38, z + 0.29],
     );
     (head.min(body), head < body)
+}
+fn heading(yaw: f32, pitch: f32) -> V {
+    let (s, c) = yaw.sin_cos();
+    let (v, u) = pitch.sin_cos();
+    [-s * u, v, -c * u]
+}
+/// How far along its line a blade meets a body, and the point of the body it meets.
+fn touch(o: V, d: V, reach: f32, b: Body) -> Option<(f32, V)> {
+    let [x, y, z] = b.p;
+    let w = R.blade.width;
+    let min = [x - 0.31, y, z - 0.29];
+    let max = [x + 0.31, y + height(b.duck), z + 0.29];
+    // The line starts at the eyes but the arm hangs below them, so the blade also meets a lower body.
+    let top = max[1] + w + R.blade.drop;
+    let t = ray(o, d, min.map(|a| a - w), [max[0] + w, top, max[2] + w]);
+    let ahead = (x - o[0]) * d[0] + (z - o[2]) * d[2] >= 0.;
+    (ahead && t <= reach - w)
+        .then(|| (t, std::array::from_fn(|i| (o[i] + d[i] * t).clamp(min[i], max[i]))))
 }
 impl Game {
     pub fn count(&self) -> usize {
@@ -324,6 +353,7 @@ impl Game {
         p.foot = 0.;
         p.credit = 0;
         p.steady = 0;
+        p.strike = None;
     }
     pub fn step(&mut self) {
         self.tick = self.tick.wrapping_add(1);
@@ -362,7 +392,7 @@ impl Game {
             return;
         }
         let map = &MAPS[self.map];
-        let mut fire = 0u16;
+        let (mut fire, mut cuts) = (0u16, 0u16);
         for id in 0..N {
             let Some(p) = self.players[id].as_mut() else {
                 continue;
@@ -373,6 +403,7 @@ impl Game {
                 } else {
                     p.queue.clear();
                     p.steady = 0;
+                    p.strike = None;
                     p.input.seq = p.last;
                     // A player eliminated in the air drops to the ground.
                     if !p.body.ground {
@@ -440,9 +471,18 @@ impl Game {
                 } else {
                     p.credit = (p.credit + 1).min(3)
                 }
-                if act == 1 {
+                if act == 1 && p.guns.slot == 2 {
+                    p.strike = Some(Strike {
+                        slash: slashes(2, cmd),
+                        age: 0,
+                        wait,
+                        scraped: false,
+                    })
+                } else if act == 1 {
                     // A second command in this tick must not redirect the shot.
                     p.shot = (cmd, p.body, wait)
+                } else if let Some(strike) = &mut p.strike {
+                    strike.wait = wait
                 }
                 if turn > 0 {
                     p.credit -= 1
@@ -490,8 +530,21 @@ impl Game {
                 start: eye(p.body.p, p.body.duck),
                 ..Default::default()
             };
-            if action == 1 {
+            if p.strike.is_some() {
+                cuts |= 1 << id
+            }
+            if action == 1 && p.guns.slot != 2 {
                 fire |= 1 << id
+            } else if action == 1 {
+                let slash = p.strike.is_some_and(|s| s.slash);
+                let range = if slash { R.slash.range } else { R.weapons[2].range };
+                let d = heading(p.input.yaw, p.input.pitch);
+                self.events.push(Event {
+                    kind: 1,
+                    info: (slash as u8) << 2,
+                    end: std::array::from_fn(|i| base.start[i] + d[i] * range),
+                    ..base
+                })
             } else if action > 1 {
                 self.events.push(Event {
                     kind: action,
@@ -510,7 +563,82 @@ impl Game {
             if fire & (1 << id) != 0 {
                 self.shoot(id)
             }
+            if cuts & (1 << id) != 0 {
+                self.cut(id)
+            }
         }
+    }
+    /// Takes health from an opponent. Returns true if that eliminates them.
+    fn wound(&mut self, id: usize, victim: usize, damage: f32) -> bool {
+        let q = self.players[victim].as_mut().unwrap();
+        q.hp = q.hp.saturating_sub(damage.round() as u8);
+        if q.hp != 0 {
+            return false;
+        }
+        q.wake = self.tick.wrapping_add(RESPAWN);
+        q.stats.deaths += 1;
+        let stats = &mut self.players[id].as_mut().unwrap().stats;
+        stats.kills += 1;
+        if stats.team != 0 {
+            self.score[stats.team as usize - 1] += 1
+        }
+        true
+    }
+    /// Moves a knife attack on by one tick. The blade follows the aim while it is out.
+    fn cut(&mut self, id: usize) {
+        let map = &MAPS[self.map];
+        let p = self.players[id].as_ref().unwrap();
+        let Some(mut strike) = p.strike else { return };
+        let blade = &R.blade;
+        // A stab runs out along the aim and stays there. A slash swings across it from right to left.
+        let (damage, reach, side) = if strike.slash {
+            let swing = strike.age as f32 / (blade.ticks - 1) as f32 * 2. - 1.;
+            (R.slash.damage, R.slash.range, swing * R.slash.arc)
+        } else {
+            let out = ((strike.age + 1) as f32 / blade.rise as f32).min(1.);
+            (R.weapons[2].damage, R.weapons[2].range * out, 0.)
+        };
+        let o = eye(p.body.p, p.body.duck);
+        let d = heading(p.input.yaw + side, p.input.pitch);
+        let mut hit: Option<(f32, V, usize)> = None;
+        for (j, other) in self.players.iter().enumerate() {
+            let Some(q) = other else { continue };
+            if j == id || q.hp == 0 || q.stats.allied(&p.stats) {
+                continue;
+            }
+            let Some((t, point)) = touch(o, d, reach, q.pose(p.stats.ping, strike.wait)) else {
+                continue;
+            };
+            // Walls shield whatever part of the body the blade would meet.
+            if hit.is_none_or(|h| t < h.0) && map.trace(o, sub(point, o)) >= 1. {
+                hit = Some((t, point, j))
+            }
+        }
+        let wall = map.trace(o, d);
+        let mut contact = Event {
+            kind: 7,
+            actor: id as u8,
+            weapon: 2,
+            victim: NONE,
+            info: (strike.slash as u8) << 2,
+            start: o,
+            end: std::array::from_fn(|i| o[i] + d[i] * wall),
+        };
+        strike.age += 1;
+        let mut next = (strike.age < blade.ticks).then_some(strike);
+        if let Some((_, point, victim)) = hit {
+            contact.victim = victim as u8;
+            contact.end = point;
+            contact.info |= (self.wound(id, victim, damage) as u8) << 1;
+            self.events.push(contact);
+            next = None
+        } else if wall <= reach && !strike.scraped {
+            self.events.push(contact);
+            if let Some(s) = &mut next {
+                s.scraped = true
+            }
+        }
+        self.players[id].as_mut().unwrap().strike = next
     }
     fn shoot(&mut self, id: usize) {
         let p = self.players[id].as_mut().unwrap();
@@ -518,82 +646,41 @@ impl Game {
         let w = &R.weapons[slot as usize];
         let (cmd, body, lag) = p.shot;
         let o = eye(body.p, body.duck);
-        let spread = if slot == 2 {
-            0.
-        } else {
-            w.spread
-                + if body.ground {
-                    body.speed() * 0.0026
-                } else {
-                    0.04
-                }
-                + p.guns.recoil * 0.28
-        } * if body.duck { 0.58 } else { 1. };
-        let (s, c) = (cmd.yaw + random(&mut self.seed) * spread).sin_cos();
+        let spread = (w.spread
+            + if body.ground {
+                body.speed() * 0.0026
+            } else {
+                0.04
+            }
+            + p.guns.recoil * 0.28)
+            * if body.duck { 0.58 } else { 1. };
+        let yaw = cmd.yaw + random(&mut self.seed) * spread;
         // Recoil at the pitch limit must not carry the shot over the vertical.
         let aim = cmd.pitch + p.guns.recoil + random(&mut self.seed) * spread;
-        let (v, u) = aim.min(FRAC_PI_2 - 0.001).sin_cos();
-        let slash = slashes(slot, cmd);
-        let (damage, range) = if slash {
-            (R.slash.damage, R.slash.range)
-        } else {
-            (w.damage, w.range)
-        };
+        let d = heading(yaw, aim.min(FRAC_PI_2 - 0.001));
         p.guns.recoil = (p.guns.recoil + w.kick * if body.duck { 0.76 } else { 1. }).min(0.078);
         let map = &MAPS[self.map];
-        let mut d = [-s * u, v, -c * u];
-        let mut dist = map.trace(o, d).min(range);
+        let mut dist = map.trace(o, d).min(w.range);
         let mut victim = NONE;
         let mut head = false;
-        let ping = p.stats.ping;
-        let team = p.stats.team as usize;
         let p = self.players[id].as_ref().unwrap();
-        // A slash cuts whoever is nearest to the aim. It tests rays across its arc from the centre out.
-        let sweep: &[f32] = if slash {
-            &[0., -0.5, 0.5, -1., 1.]
-        } else {
-            &[0.]
-        };
-        for side in sweep {
-            let (s, c) = (side * R.slash.arc).sin_cos();
-            let ray = [d[0] * c + d[2] * s, d[1], d[2] * c - d[0] * s];
-            let mut reach = map.trace(o, ray).min(range);
-            for (j, other) in self.players.iter().enumerate() {
-                let Some(q) = other else { continue };
-                // Rounds pass through teammates, as players do.
-                if j == id || q.hp == 0 || q.stats.allied(&p.stats) {
-                    continue;
-                }
-                let (t, h) = target(o, ray, q.pose(ping, lag));
-                if t < reach {
-                    reach = t;
-                    head = h;
-                    victim = j as u8
-                }
+        for (j, other) in self.players.iter().enumerate() {
+            let Some(q) = other else { continue };
+            // Rounds pass through teammates, as players do.
+            if j == id || q.hp == 0 || q.stats.allied(&p.stats) {
+                continue;
             }
-            if victim != NONE {
-                (d, dist) = (ray, reach);
-                break;
+            let (t, h) = target(o, d, q.pose(p.stats.ping, lag));
+            if t < dist {
+                dist = t;
+                head = h;
+                victim = j as u8
             }
         }
-        let mut info = head as u8 | (slash as u8) << 2;
+        let mut info = head as u8;
         if victim != NONE {
-            let q = self.players[victim as usize].as_mut().unwrap();
-            let damage = if head && slot != 2 {
-                damage * R.headshot
-            } else {
-                damage
-            };
-            q.hp = q.hp.saturating_sub(damage.round() as u8);
-            if q.hp == 0 {
-                q.wake = self.tick.wrapping_add(RESPAWN);
-                q.stats.deaths += 1;
-                self.players[id].as_mut().unwrap().stats.kills += 1;
-                if team != 0 {
-                    self.score[team - 1] += 1
-                }
-                info |= 2;
-            }
+            let damage = w.damage * if head { R.headshot } else { 1. };
+            info |= (self.wound(id, victim as usize, damage) as u8) << 1
         }
         self.events.push(Event {
             kind: 1,
