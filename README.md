@@ -21,13 +21,13 @@ To move the game to another Windows x64 host, copy the release folder. No intern
 | Reload | R |
 | AR-30, K-12, Talon | 1, 2, 3 or wheel |
 | Grenade, smoke | 4, 5 or wheel |
-| Throw far, lob short | Left mouse button, right mouse button |
+| Throw far, lob short | Hold and release the left, right mouse button |
 | Last weapon held | Q |
 | Standings, game menu | Hold Tab, Esc |
 
 Fire short rifle bursts or crouch for accuracy. The pistol fires once per click, and a click during its cooldown fires as soon as the pistol is ready. The knife moves fastest. Its stab is quicker, reaches further and does 55 damage. Two hits kill unless both are slashes. A click during its cooldown or while drawing it lands as soon as the knife is ready. Its slash does 45 but also hits an opponent beside the crosshair. Walking is silent with every weapon. Either Ctrl key crouches. Use C when moving forward because browsers reserve Ctrl+W to close the tab. The game asks for confirmation before closing or reloading a match in progress. The Esc menu releases the pointer and clears held inputs while play continues. Settings include sensitivity, vertical field of view, audio, shadow quality, render scale, effects, crosshair color and size, FPS and network telemetry. Preferences are local to the browser origin.
 
-You get one grenade and one smoke per life. The grenade goes off 1.6 seconds after the throw and kills within about 1.5 m, fading to nothing at 6.5 m. Walls stop it. It spares teammates but not you. The smoke opens where it comes to rest, hides everything behind and inside it for 12 seconds and hurts nobody. A throw at eye level ends about 20 m away and a lob about 9 m.
+You get one grenade and one smoke per life. Holding the button readies it and letting go throws it, so you can take aim first. Switching weapons puts it away unused. The grenade goes off 1.6 seconds after the throw and kills within about 1.5 m, fading to nothing at 6.5 m. Walls stop it. It spares teammates but not you. The smoke opens where it comes to rest, hides everything behind and inside it for 12 seconds and hurts nobody. A throw at eye level ends about 20 m away and a lob about 9 m.
 
 Choose **Fighters** in the lobby to inspect [the Breacher](docs/breacher.png) and [the Nomad](docs/nomad.png). Drag to rotate, then try each weapon and movement. The Breachers use C2 and the Nomads C4. In the free-for-all every player gets one of the two at random, drawn again at each spawn. The local camera stays in first person.
 

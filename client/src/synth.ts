@@ -210,14 +210,12 @@ export function hiss(rate: number) {
   )
   return level(out, 0.34, rate)
 }
-/** The pin coming out and the arm swinging. */
-export function toss(rate: number) {
-  const out = new Float32Array(Math.floor(0.36 * rate))
-  clack(out, rate, 0, 2850, 0.02, 0.32)
-  const air = swing(rate, true),
-    from = Math.floor(0.06 * rate)
-  for (let i = 0; i < air.length && from + i < out.length; i++) out[from + i] += air[i]
-  return level(out, 0.36, rate)
+/** The pin coming out. */
+export function pin(rate: number) {
+  const out = new Float32Array(Math.floor(0.14 * rate))
+  clack(out, rate, 0, 2850, 0.02, 0.6)
+  clack(out, rate, 0.045, 3400, 0.014, 0.4)
+  return level(out, 0.22, rate)
 }
 
 /**

@@ -1,3 +1,4 @@
+import { R } from './physics.ts'
 /** Rows of a time and the values at it. For the knife these are milliseconds, X, Y, Z in metres, pitch, yaw and roll. */
 export type Track = number[][]
 
@@ -29,7 +30,7 @@ export const slash: Track = [
 
 /** A grenade at rest, upright in the hand. */
 const carry = [0.17, -0.15, -0.37, 1.05, 0.2, -0.25]
-// The server lets go 125 ms after the click. The empty hand then drops out of view until the next weapon.
+// The arm stays drawn back while the button is held. The empty hand drops out of view until the next weapon.
 /** Over the shoulder and far. */
 export const toss: Track = [
   [0, ...carry],
@@ -46,8 +47,14 @@ export const lob: Track = [
   [200, 0.13, -0.05, -0.52, 1.6, 0.15, -0.2],
   [370, 0.16, -0.52, -0.42, 1.2, 0.15, -0.2],
 ]
-/** When the grenade has left the hand, in milliseconds after the click. */
-export const release = 125
+/** Where the arm is fully drawn back in both tracks, and where the grenade leaves the hand. */
+export const cocked = 68
+const release = 125
+/** Milliseconds from letting go of the button until the grenade leaves the hand. */
+export const wind = (R.throw.wind * 1000) / R.hz
+/** The place in a throw's track some time after letting go, if the arm had been drawn back as far as `from`. */
+export const throwing = (since: number, from: number) =>
+  since < wind ? from + ((release - from) * since) / wind : release + since - wind
 
 /**
  * Reads a track at a time in its own unit. The cubic passes through every key without
@@ -82,7 +89,7 @@ const [idle, back, thrust, open, cut] = [0, 1, 2, 3, 4]
 const strikes = {
   stab: [[0, idle], [60, back], [135, thrust], [185, thrust], [400, idle]],
   slash: [[0, idle], [80, open], [200, cut], [250, cut], [465, idle]],
-  toss: [[0, idle], [85, open], [190, thrust], [260, thrust], [520, idle]],
+  toss: [[0, idle], [40, open], [105, thrust], [180, thrust], [450, idle]],
 }
 /** The two poses to mix at this time and the share of the second, or nothing once the strike is over. */
 export function strikePose(slashing: boolean, time: number, slot = 2) {

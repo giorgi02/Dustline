@@ -49,6 +49,8 @@ function puff() {
 
 const radius = R.weapons[4].range,
   tint = 0xc4c1b8
+/** The middle of a cloud lies this share of its radius over the grenade. */
+const rise = 0.36
 /** Seconds a cloud takes to fill and to thin out. */
 const [fill, thin] = [0.7, 1.8]
 /** The size and the density of a cloud at an age in seconds. */
@@ -80,6 +82,7 @@ export class Grenades {
   /** Clouds that have cleared, kept for the next ones. */
   private spare: Cloud[] = []
   private texture = puff()
+  private sheet = new T.PlaneGeometry(1, 1).rotateX(-Math.PI / 2)
   private ball = new T.SphereGeometry(1, 24, 16)
   // Made once and reused. A material that comes and goes would compile its shader again and stall a frame.
   private fire = Array.from({ length: flames * 3 }, () => this.bit(true))
@@ -111,7 +114,8 @@ export class Grenades {
       // Sparks, blood and debris in render.ts are made of this.
       new T.Mesh(this.ball, new T.MeshBasicMaterial()),
       new T.Mesh(this.shells[0], this.paint),
-      ...[cloud.paints[1], this.fire[0].sprite.material, this.dust[0].sprite.material].map(
+      new T.Mesh(this.sheet, cloud.paints[1]),
+      ...[cloud.paints[2], this.fire[0].sprite.material, this.dust[0].sprite.material].map(
         (m) => new T.Sprite(m as T.SpriteMaterial),
       ),
     )
@@ -157,7 +161,14 @@ export class Grenades {
       s.renderOrder = 2
       root.add(s)
     }
-    return { root, paints: [heart, ...paints], born: 0 }
+    // Mist on the ground blurs the line where the heart meets it.
+    const mist = new T.MeshBasicMaterial({ map: this.texture, color: tint, transparent: true, depthWrite: false })
+    const skirt = new T.Mesh(this.sheet, mist)
+    skirt.position.y = 0.03 - radius * rise
+    skirt.scale.setScalar(radius * 3.4)
+    skirt.renderOrder = 2
+    root.add(skirt)
+    return { root, paints: [heart, mist, ...paints], born: 0 }
   }
   /** Places everything at a moment between two snapshots. */
   update(a: Snapshot, b: Snapshot, t: number, at: number, eye: T.Vector3, now: number, dt: number) {
@@ -221,7 +232,7 @@ export class Grenades {
     const age = (at - cloud.born) / R.hz,
       { size, density } = cloudAt(age)
     const { root, paints } = cloud
-    root.position.set(n.p[0], n.p[1] + radius * 0.36 * size, n.p[2])
+    root.position.set(n.p[0], n.p[1] + radius * rise * size, n.p[2])
     root.scale.setScalar(size)
     for (const m of paints) m.opacity = density
     // A slow turn keeps the smoke alive.

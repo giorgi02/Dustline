@@ -52,7 +52,7 @@ for (const [name, key] of Object.entries({
   'Rifle / Pistol / Knife': '1 / 2 / 3',
   'Last weapon': 'Q',
   'Grenade / Smoke': '4 / 5',
-  'Throw far / Lob': 'LMB / RMB',
+  'Throw far / Lob': 'Release LMB / RMB',
   'Cycle weapon': 'Wheel',
   Scoreboard: 'Tab',
   'Game menu': 'Esc',

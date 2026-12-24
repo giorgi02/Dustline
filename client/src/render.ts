@@ -3,7 +3,8 @@ import { town } from './town.ts'
 import { lights } from './geometry.ts'
 import { hands, place, soldier } from './models.ts'
 import { Grenades } from './grenades.ts'
-import { lob, release, sample, slash, stab, toss } from './melee.ts'
+import { muzzles, Tracers } from './tracers.ts'
+import { cocked, lob, sample, slash, stab, throwing, toss, wind } from './melee.ts'
 import { progress, reloads, slideAt } from './reload.ts'
 import { R, speed } from './physics.ts'
 import { characterOf, characters, seats, sides } from './teams.ts'
@@ -44,6 +45,7 @@ export class View {
   vm = new T.PerspectiveCamera(60, 1, 0.015, 4)
   models = R.weapons.map((_, slot) => hands(slot))
   grenades = new Grenades()
+  tracers = new Tracers()
   /** Each seat keeps the models it has shown, built when a player first needs one. */
   people = Array.from({ length: seats }, (): (Soldier | undefined)[] => characters.map(() => undefined))
   badge = marker()
@@ -65,6 +67,8 @@ export class View {
   lastFire = -1
   /** The latest knife attack or throw of the local player. */
   strike = { slash: false, time: -1000 }
+  /** When the local player last readied a grenade. */
+  readied = -1000
   /** When each remote player last began a reload that nothing has cut short. */
   reloading = Array.from({ length: seats }, () => -Infinity)
   /** When a knife last hit the local player, and from which side. */
@@ -108,14 +112,20 @@ export class View {
       mark.renderOrder = 10
       mark.visible = false
     }
-    this.scene.add(...this.effects.map((p) => p.mesh), ...this.marks, this.grenades.root)
+    this.scene.add(...this.effects.map((p) => p.mesh), ...this.marks, this.grenades.root, this.tracers.root)
   }
   /** Shows the map a state packet names. The static shadows are drawn again for it. */
   map(index: number) {
     if (this.level === index) return
     this.level = index
+    this.prepare(index)
     this.town.show(index)
+    this.tracers.clear()
     this.renderer.shadowMap.needsUpdate = true
+  }
+  /** Builds a map ahead of its first use. */
+  prepare(index: number) {
+    this.tracers.surfaces(this.town.ready(index))
   }
   resize(fov: number, quality: string, res: number, fx: boolean) {
     this.fx = fx
@@ -181,6 +191,24 @@ export class View {
       f.v.set(Math.random() - 0.5, Math.random() * 0.75, Math.random() - 0.5).multiplyScalar(15)
     }
   }
+  /** The streak and the bullet hole of a shot. */
+  private gunfire(e: Shot, own: boolean) {
+    const now = performance.now(),
+      eye = new T.Vector3().fromArray(e.start),
+      end = new T.Vector3().fromArray(e.end)
+    if (this.tracers.due(e.actor, e.weapon, now)) {
+      const from = muzzles[e.weapon].clone()
+      const model = this.people[e.actor].find((m) => m?.root.parent)
+      if (own) {
+        // The gun has a camera of its own. Find the point of the world that shows at its muzzle.
+        from.applyMatrix4(this.models[e.weapon].root.matrix).project(this.vm).unproject(this.cam)
+        from.sub(this.cam.position).setLength(0.8).add(this.cam.position)
+      } else if (model) model.locate(e.weapon, from)
+      else from.copy(eye).setY(eye.y - 0.17)
+      this.tracers.shoot(from, end, own)
+    }
+    if (e.victim === 255) this.tracers.mark(eye, end, this.town.ready(this.level), now)
+  }
   effect(e: Shot, own: boolean, hurt: boolean) {
     if (e.kind === 9) {
       if (!hurt) for (const model of this.people[e.victim]) model?.flinch()
@@ -200,6 +228,7 @@ export class View {
     if (e.kind === 1 && e.weapon >= 2 && !own)
       for (const model of this.people[e.actor]) model?.strike(!!(e.info & 4))
     if (!this.fx || e.kind !== 1 || e.weapon >= 2) return
+    this.gunfire(e, own)
     for (let i = own ? 1 : 0; i <= 3; i++) {
       const f = this.effects[this.cursor++ % this.effects.length]
       f.time = performance.now() + (i === 0 ? 58 : 190)
@@ -339,6 +368,7 @@ export class View {
         f.mesh.position.addScaledVector(f.v, dt)
       }
     }
+    this.tracers.update(cam.position, now, this.cold)
     const { samples } = this.grenades
     samples.visible = this.cold
     if (this.cold) samples.position.set(0, 0, -1).applyMatrix4(cam.matrixWorld)
@@ -365,9 +395,18 @@ export class View {
     if (arm) {
       const since = now - this.strike.time
       const [far, near] = load ? [toss, lob] : [stab, slash]
-      // A grenade rests in the hand until it is spent.
-      const [x, y, z, pitch, yaw, roll] = sample(this.strike.slash ? near : far, load && gun.ammo[j] ? 0 : since)
-      if (load) load.visible = gun.ammo[j] > 0 || since < release
+      // A grenade rests in the hand, is drawn back while the button is held and then thrown.
+      const full = load && gun.ammo[j] > 0,
+        second = full ? gun.prime === 2 : this.strike.slash
+      const time = !load
+        ? since
+        : !full
+          ? throwing(since, Math.min(cocked, this.strike.time - this.readied))
+          : gun.prime
+            ? Math.min(cocked, now - this.readied)
+            : 0
+      const [x, y, z, pitch, yaw, roll] = sample(second ? near : far, time)
+      if (load) load.visible = full || since < wind
       const breath = Math.sin(now * 0.0016)
       // The knife is drawn from below, the point rising last.
       const draw = change * change
@@ -409,7 +448,7 @@ export class View {
     this.flash.visible = this.fx && j < 2 && now - this.lastFire < 51
     if (this.flash.visible) {
       g.updateMatrix()
-      this.flash.position.set(0, j === 0 ? 0 : 0.023, j === 0 ? -0.715 : -0.275).applyMatrix4(g.matrix)
+      this.flash.position.copy(muzzles[j]).applyMatrix4(g.matrix)
       this.flash.scale.set(0.72, 0.81, 1.52)
       this.flash.rotation.z = now * 0.02
     }

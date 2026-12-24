@@ -110,8 +110,8 @@ export function step(b: Body, i: Input, weapon: number) {
   } else if (v[1] < 0) ny = y + v[1] * dt
   p[1] = ny
 }
-/** The secondary button slashes with the knife and lobs a grenade. The primary one wins. */
-export const slashes = (slot: number, flags: number) => slot >= 2 && (flags & 640) === 512
+/** The secondary button slashes with the knife. The primary one wins. */
+export const slashes = (slot: number, flags: number) => slot === 2 && (flags & 640) === 512
 /** The taps to send again after a command: a reload, a knife attack or a throw pressed during a cooldown. */
 export function keep(taps: number, action: number, g: Gun, requested: number) {
   if (action === 1 || !g.delay || requested !== g.slot) return 0
@@ -125,6 +125,7 @@ export function predict(b: Body, g: Gun, i: Input) {
   // The pistol needs a fresh press. One made during its cooldown waits for the slide.
   g.want = g.slot === 1 && (g.want || (down && !g.held))
   g.held = down
+  if (g.delay) g.prime = 0
   let action = 0
   const j = g.slot,
     w = R.weapons[j]
@@ -135,6 +136,7 @@ export function predict(b: Body, g: Gun, i: Input) {
     g.delay = R.switch
     g.recoil = 0
     g.want = false
+    g.prime = 0
     action = 3
   } else if (g.reload) {
     g.want = false
@@ -142,6 +144,14 @@ export function predict(b: Body, g: Gun, i: Input) {
       const take = Math.min(w.mag - g.ammo[j], g.reserve[j])
       g.ammo[j] += take
       g.reserve[j] -= take
+    }
+  } else if (!g.delay && j > 2) {
+    // A grenade is readied by either button and thrown when both are up. Once pressed, the primary one wins.
+    if (g.ammo[j] && i.flags & 640) g.prime = down || g.prime === 1 ? 1 : 2
+    else if (g.ammo[j] && g.prime) {
+      g.ammo[j]--
+      g.delay = w.interval
+      action = 1
     }
   } else if (!g.delay) {
     const slash = slashes(j, i.flags)
@@ -152,7 +162,7 @@ export function predict(b: Body, g: Gun, i: Input) {
       action = 2
     } else if (attack && (j === 2 || g.ammo[j])) {
       if (j !== 2) g.ammo[j]--
-      g.delay = slash && j === 2 ? R.slash.interval : w.interval
+      g.delay = slash ? R.slash.interval : w.interval
       action = 1
     }
   }

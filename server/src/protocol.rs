@@ -177,7 +177,7 @@ impl Encoder {
         self.last = f.poses;
         let me = f.own[id];
         let mut b = Vec::with_capacity(
-            69 + f.nades.len() + changed.count_ones() as usize * 15 + if scores { f.roster.len() } else { 0 },
+            70 + f.nades.len() + changed.count_ones() as usize * 15 + if scores { f.roster.len() } else { 0 },
         );
         b.extend([
             131,
@@ -199,7 +199,7 @@ impl Encoder {
         }
         b.extend(me.guns.ammo);
         b.extend(me.guns.reserve);
-        b.extend([me.guns.delay, me.guns.reload, me.respawn]);
+        b.extend([me.guns.delay, me.guns.reload, me.respawn, me.guns.prime]);
         b.extend(me.guns.recoil.to_le_bytes());
         for (i, p) in f.poses.iter().enumerate() {
             if changed & (1 << i) == 0 {

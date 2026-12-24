@@ -2,7 +2,7 @@ import * as T from 'three'
 import { clone } from 'three/examples/jsm/utils/SkeletonUtils.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { R } from './physics.ts'
-import { release, strikePose } from './melee.ts'
+import { strikePose, wind } from './melee.ts'
 import { reloadPose, reloads } from './reload.ts'
 
 const V = T.Vector3,
@@ -347,7 +347,7 @@ export function operator(
       clock += dt * 1000
       // A weapon change ends a strike early. Its own arms are already in place then.
       const step = slot >= 2 ? strikePose(slash, clock, slot) : undefined
-      if (slot > 2 && clock > release) held[slot].visible = false
+      if (slot > 2 && clock > wind) held[slot].visible = false
       if (step)
         arms[2 + step.from].forEach(({ joint, q }, i) =>
           joint.quaternion.slerpQuaternions(q, arms[2 + step.to][i].q, step.mix),
@@ -397,5 +397,7 @@ export function operator(
     }
     shadow.visible = ground
   }
-  return { root, update, strike, flinch, died: 0, life: -1 }
+  /** Turns a point on the gun in hand into its place in the world. */
+  const locate = (slot: number, point: T.Vector3) => held[slot].localToWorld(point)
+  return { root, update, strike, flinch, locate, died: 0, life: -1 }
 }

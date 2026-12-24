@@ -12,7 +12,7 @@ Axes are X right, Y up, Z toward the viewer. Positions are in metres and velocit
 | 2 Input | 12 | u32 sequence at 1, u16 buttons at 5, i16 yaw at 7, i16 pitch at 9, u8 desired weapon at 11 |
 | 3 Echo | 5 | u32 nonce copied from type 130 |
 
-Input bits 0 through 9 mean forward, back, left, right, jump, duck, walk, primary fire, reload and secondary attack. The knife slashes and a grenade is lobbed with the secondary attack. The guns have none, and primary fire wins when both are held. All other bits must be zero. Yaw −32768 is invalid. Absolute pitch cannot exceed 16200. Sequence starts at one and advances modulo 2³², with a permitted forward gap of 1–4096. No client clocks, player IDs, shot endpoints or gameplay results are accepted. The connection identifies the player. Each command is one fixed step.
+Input bits 0 through 9 mean forward, back, left, right, jump, duck, walk, primary fire, reload and secondary attack. The knife slashes and a grenade is lobbed with the secondary attack. The guns have none, and primary fire wins when both are held. A grenade is readied while either is held and thrown by the first command with neither. All other bits must be zero. Yaw −32768 is invalid. Absolute pitch cannot exceed 16200. Sequence starts at one and advances modulo 2³², with a permitted forward gap of 1–4096. No client clocks, player IDs, shot endpoints or gameplay results are accepted. The connection identifies the player. Each command is one fixed step.
 
 ## Server messages
 
@@ -24,7 +24,7 @@ Input bits 0 through 9 mean forward, back, left, right, jump, duck, walk, primar
 | 132 Effect | 18 | u8 kind, u8 actor, u8 weapon, u8 victim or 255 for none, u8 info, 3 × i16 origin cm, 3 × i16 endpoint cm |
 | 255 Refused | 2 | u8 reason, 1 invalid nickname or side, 2 room full, 3 team full |
 
-Effects are 1 shot or knife strike, 2 reload, 3 switch, 4 step, 5 jump, 6 land, 7 knife contact, 8 explosion, 9 explosion damage, 10 grenade bounce and 11 smoke opening. For a shot, info bit 0 denotes head contact, bit 1 elimination and bit 2 a knife slash instead of a stab. The endpoint is the first surface, victim intersection or maximum range. A knife strike is sent at the click without a victim. If the blade then touches an opponent or a wall, a contact follows with the same info bits, the victim or 255 for a wall, and the point it touched. A throw is effect 1 as well, with bit 2 for a lob and no victim. An explosion sends one effect 8 with its position at both points, then one effect 9 per player hurt, from the explosion to the closest exposed part of the body, with bit 1 for an elimination. Actor and victim are the same when throwers hurt themselves. Effects 10 and 11 carry the position of the grenade at both points. Endpoints of effects 2 to 6 are unused. Death, ammo and scores remain recoverable from state even if a slow receiver misses an effect.
+Effects are 1 shot or knife strike, 2 reload, 3 switch, 4 step, 5 jump, 6 land, 7 knife contact, 8 explosion, 9 explosion damage, 10 grenade bounce and 11 smoke opening. For a shot, info bit 0 denotes head contact, bit 1 elimination and bit 2 a knife slash instead of a stab. The endpoint is the first surface, victim intersection or maximum range. A knife strike is sent at the click without a victim. If the blade then touches an opponent or a wall, a contact follows with the same info bits, the victim or 255 for a wall, and the point it touched. A throw is effect 1 as well, sent at the release of the button, with bit 2 for a lob and no victim. An explosion sends one effect 8 with its position at both points, then one effect 9 per player hurt, from the explosion to the closest exposed part of the body, with bit 1 for an elimination. Actor and victim are the same when throwers hurt themselves. Effects 10 and 11 carry the position of the grenade at both points. Endpoints of effects 2 to 6 are unused. Death, ammo and scores remain recoverable from state even if a slow receiver misses an effect.
 
 ## State layout
 
@@ -46,7 +46,8 @@ Effects are 1 shot or knife strike, 2 reload, 3 switch, 4 step, 5 jump, 6 land, 
 | 53 | u8 | Reload remaining |
 | 54 | u8 | Respawn remaining |
 | 55 | f32 | Recoil in radians |
-| 59 | variable | Changed poses, grenades, then optional roster |
+| 59 | u8 | Grenade held ready: 0 none, 1 far, 2 a lob |
+| 60 | variable | Changed poses, grenades, then optional roster |
 
 Read one 15-byte pose for each set changed bit in increasing slot order. Its fields are u16 life serial (0 for a player who joined during the results and has not spawned yet), 3 × i16 XYZ in centimetres, i16 yaw, i16 pitch, u8 flags (bit 0 duck, bit 1 grounded, bits 2–3 team, 0 in the free-for-all, bit 4 the fighter drawn for this life in the free-for-all, 0 C2 or 1 C4, and always 0 in a team), u8 health, u8 equipped weapon. Remove slots absent from the active mask. Retain other unchanged poses. The recipient uses the exact floats in the header to replay unacknowledged commands.
 

@@ -152,6 +152,8 @@ const clear = () => {
   heldKeys.clear()
   flags = pulses = 0
   tab = false
+  // Opening the menu must not throw a grenade that is held ready. Another weapon puts it away.
+  if (state && gun.prime) requested = last()
 }
 function menu() {
   $('pause').hidden = !connected || playing()
@@ -320,11 +322,16 @@ function fixed() {
   const cmd = { seq: ++seq >>> 0, flags: flags | pulses, yaw, pitch, weapon: requested }
   send(input(cmd))
   pending.push(cmd)
+  const ready = gun.prime
   const action = predict(body, gun, cmd)
+  if (!ready && gun.prime) {
+    view!.readied = clock()
+    sound.play(16)
+  }
   if (action === 3) recent = [gun.slot, ...recent.filter((slot) => slot !== gun.slot)]
   pulses = keep(pulses, action, gun, requested)
   if (action) {
-    const slash = action === 1 && slashes(gun.slot, cmd.flags)
+    const slash = action === 1 && (gun.slot > 2 ? gun.prime === 2 : slashes(gun.slot, cmd.flags))
     sound.play(action, action === 1 ? voice(gun.slot, slash) : gun.slot, undefined, id)
     if (action === 1 && gun.slot >= 2) view!.strike = { slash, time: clock() }
     else if (action === 1) view!.lastFire = clock()
@@ -350,7 +357,7 @@ function reconcile(s: Snapshot) {
     view!.map(s.map)
   }
   // Build the next map behind the standings, where the pause goes unseen.
-  if (s.results && !state?.results) view!.town.ready((s.map + 1) % maps.length)
+  if (s.results && !state?.results) view!.prepare((s.map + 1) % maps.length)
   const reset = life !== me.life || s.results !== state?.results
   const old = body?.p
   if (reset) {
@@ -384,6 +391,7 @@ function reconcile(s: Snapshot) {
     recoil: s.recoil,
     held: s.held,
     want: s.want,
+    prime: s.prime,
   }
   if (me.hp && !s.results) {
     for (const cmd of pending) predict(body, gun, cmd)

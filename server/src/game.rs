@@ -43,12 +43,14 @@ pub struct Guns {
     pub recoil: f32,
     pub held: bool,
     pub want: bool,
+    /// A grenade held ready to throw: 0 none, 1 far, 2 a lob. Still set in the tick of the throw.
+    pub prime: u8,
 }
 /// Clouds a room can hold. The oldest makes way for a new one.
 const CLOUDS: usize = 10;
-/// The knife slashes with the secondary button and grenades are lobbed with it. The primary one wins.
+/// The knife slashes with the secondary button. The primary one wins.
 fn slashes(slot: u8, cmd: Input) -> bool {
-    slot >= 2 && cmd.flags & (FIRE | SLASH) == SLASH
+    slot == 2 && cmd.flags & (FIRE | SLASH) == SLASH
 }
 impl Guns {
     fn fresh() -> Self {
@@ -65,6 +67,9 @@ impl Guns {
         // The pistol needs a fresh press. One made during its cooldown waits for the slide.
         self.want = self.slot == 1 && (self.want || (down && !self.held));
         self.held = down;
+        if self.delay > 0 {
+            self.prime = 0
+        }
         // A grenade that is spent cannot be drawn.
         let there = cmd.weapon < 3 || self.ammo[cmd.weapon as usize] > 0;
         if cmd.weapon != self.slot && self.delay == 0 && there {
@@ -73,6 +78,7 @@ impl Guns {
             self.delay = R.switch;
             self.recoil = 0.;
             self.want = false;
+            self.prime = 0;
             return 3;
         }
         let i = self.slot as usize;
@@ -90,6 +96,22 @@ impl Guns {
         if self.delay > 0 {
             return 0;
         }
+        // A grenade is readied by either button and thrown when both are up. Once pressed, the primary one wins.
+        if i > 2 {
+            if self.ammo[i] == 0 {
+                return 0;
+            }
+            if cmd.flags & (FIRE | SLASH) != 0 {
+                self.prime = if down || self.prime == 1 { 1 } else { 2 };
+                return 0;
+            }
+            if self.prime == 0 {
+                return 0;
+            }
+            self.ammo[i] -= 1;
+            self.delay = w.interval;
+            return 1;
+        }
         let slash = slashes(self.slot, cmd);
         let attack = if i == 1 { self.want } else { down || slash };
         self.want = false;
@@ -105,7 +127,7 @@ impl Guns {
             if i != 2 {
                 self.ammo[i] -= 1
             }
-            self.delay = if slash && i == 2 { R.slash.interval } else { w.interval };
+            self.delay = if slash { R.slash.interval } else { w.interval };
             return 1;
         }
         0
@@ -455,7 +477,8 @@ impl Game {
                 } else {
                     p.idle = p.idle.saturating_add(1);
                     Input {
-                        flags: if p.idle <= 3 {
+                        // A gap must not let go of a grenade that is held ready.
+                        flags: if p.idle <= 3 || p.guns.prime != 0 {
                             p.input.flags & (FIRE | SLASH)
                         } else {
                             0
@@ -487,7 +510,7 @@ impl Game {
                     })
                 } else if act == 1 && p.guns.slot > 2 {
                     let slot = p.guns.slot;
-                    p.toss = Some((R.throw.wind, slot == 4, slashes(slot, cmd)))
+                    p.toss = Some((R.throw.wind, slot == 4, p.guns.prime == 2))
                 } else if act == 1 {
                     // A second command in this tick must not redirect the shot.
                     p.shot = (cmd, p.body, wait)

@@ -87,8 +87,8 @@ fn state_delta_recovery_and_event() {
     let b = enc.encode(&f, 0);
     assert_eq!(&b[..2], &[131, 6]);
     assert_eq!(&b[6..14], &[0, 75, 0, 25, 3, 0, 3, 0]);
-    assert_eq!(&b[89..91], &[0, 2]);
-    assert_eq!(enc.encode(&f, 0).len(), 60);
+    assert_eq!(&b[90..92], &[0, 2]);
+    assert_eq!(enc.encode(&f, 0).len(), 61);
     drive(&mut g, 1, 0, 64);
     assert_eq!(enc.encode(&Frame::new(&g, 6400), 0)[1], 6);
     let e = Event {
@@ -142,7 +142,7 @@ fn seats_and_spawns() {
 #[test]
 fn figures_are_drawn_for_every_life() {
     // Bit 4 of the pose flags, after the header, life, position and aim.
-    let sent = |g: &Game| Encoder::default().encode(&Frame::new(g, 6400), 0)[59 + 12] >> 4;
+    let sent = |g: &Game| Encoder::default().encode(&Frame::new(g, 6400), 0)[60 + 12] >> 4;
     let first: Vec<_> = (1..=64)
         .map(|seed| {
             let mut g = Game::default();
@@ -648,7 +648,7 @@ fn timer_results_ties_and_restart() {
     assert_eq!(g.remaining, 1);
     g.step();
     let frame = Encoder::default().encode(&Frame::new(&g, 6400), 0);
-    assert_eq!(&frame[90..98], &[2, 0, 0, 0, 0, 1, 1, 0]);
+    assert_eq!(&frame[91..99], &[2, 0, 0, 0, 0, 1, 1, 0]);
     assert_eq!(g.remaining, 512);
     g.leave(1);
     assert!(g.results.as_ref().unwrap()[1].is_some());
@@ -694,13 +694,13 @@ fn teammates_are_spared_and_the_team_scores() {
     g.remaining = 1;
     g.step();
     let frame = Encoder::default().encode(&Frame::new(&g, 6400), 1);
-    assert_eq!(&frame[75..83], &[1, 1, 0, 0, 0, 1, 1, 1]);
+    assert_eq!(&frame[76..84], &[1, 1, 0, 0, 0, 1, 1, 1]);
     g.remaining = 1;
     g.step();
     assert_eq!(g.score, [0, 0]);
     // The pose flags carry the team above the stance bits.
     let frame = Encoder::default().encode(&Frame::new(&g, 6400), 1);
-    assert_eq!(frame[71], 2 | 1 << 2);
+    assert_eq!(frame[72], 2 | 1 << 2);
 }
 #[test]
 fn teams_hold_eight_each() {
@@ -867,15 +867,19 @@ fn a_grenade_is_thrown_once_and_refilled_by_a_new_life() {
     place(&mut g, 1, [20., 0., 18.]);
     drive(&mut g, 0, 3, 20);
     assert_eq!(me(&g).guns.slot, 3);
-    drive(&mut g, FIRE, 3, 1);
+    // Holding the button only readies it. Letting go throws.
+    drive(&mut g, FIRE, 3, 70);
+    assert_eq!((me(&g).guns.prime, me(&g).guns.ammo[3]), (1, 1));
+    drive(&mut g, 0, 3, 1);
     assert_eq!(g.events[0].kind, 1);
     assert_eq!(g.events[0].weapon, 3);
     assert_eq!(me(&g).guns.ammo[3], 0);
     assert!(g.nades.is_empty());
     drive(&mut g, 0, 3, R.throw.wind as u32);
     assert_eq!(g.nades.len(), 1);
-    // Holding the button throws nothing more, and the empty hand cannot be drawn again.
+    // Pressing again throws nothing more, and the empty hand cannot be drawn again.
     drive(&mut g, FIRE, 3, 60);
+    drive(&mut g, 0, 3, 10);
     assert_eq!(g.nades.len(), 1);
     drive(&mut g, 0, 0, 20);
     drive(&mut g, 0, 3, 40);
@@ -956,6 +960,7 @@ fn smoke_opens_where_it_rests_and_clears() {
     place(&mut g, 0, [2., 0., 5.]);
     drive(&mut g, 0, 4, 20);
     drive(&mut g, SLASH, 4, 1);
+    drive(&mut g, 0, 4, 1);
     assert_eq!(g.events[0].info, 4);
     let mut opened = None;
     for _ in 0..400 {
@@ -968,7 +973,7 @@ fn smoke_opens_where_it_rests_and_clears() {
     assert!(opened.unwrap()[1] < 0.1);
     let frame = Frame::new(&g, 6400);
     let b = Encoder::default().encode(&frame, 0);
-    assert_eq!([b[89], b[92], b[93]], [1, 2, 0]);
+    assert_eq!([b[90], b[93], b[94]], [1, 2, 0]);
     for _ in 0..R.throw.cloud - 1 {
         g.step()
     }
@@ -1029,4 +1034,27 @@ fn an_attack_keeps_its_button_when_two_commands_share_a_tick() {
         let e = g.events.iter().find(|e| e.kind == 1).unwrap();
         assert_eq!((e.weapon, e.info), (weapon, 4));
     }
+}
+#[test]
+fn a_gap_or_another_weapon_does_not_throw_a_readied_grenade() {
+    let mut g = setup();
+    place(&mut g, 0, [2., 0., 5.]);
+    drive(&mut g, 0, 3, 20);
+    drive(&mut g, SLASH, 3, 5);
+    // Half a second without any commands.
+    for _ in 0..32 {
+        g.step();
+        assert!(g.events.iter().all(|e| e.kind != 1));
+    }
+    assert_eq!((me(&g).guns.prime, me(&g).guns.ammo[3]), (2, 1));
+    drive(&mut g, 0, 0, 40);
+    assert_eq!((me(&g).guns.slot, me(&g).guns.ammo[3]), (0, 1));
+    assert!(g.nades.is_empty());
+    // It still works afterwards, and leaves the hand shortly after the release.
+    drive(&mut g, 0, 3, 20);
+    drive(&mut g, SLASH, 3, 5);
+    drive(&mut g, 0, 3, 1);
+    assert_eq!((g.events[0].kind, g.events[0].info), (1, 4));
+    drive(&mut g, 0, 3, R.throw.wind as u32);
+    assert_eq!(g.nades.len(), 1);
 }

@@ -21,7 +21,7 @@
     "ticks": 9
   },
   "throw": {
-    "wind": 8,
+    "wind": 4,
     "far": 17,
     "near": 8,
     "lift": 0.14,
@@ -96,7 +96,7 @@
       "reload": 0,
       "kick": 0,
       "spread": 0,
-      "range": 3.2
+      "range": 4
     }
   ]
 }

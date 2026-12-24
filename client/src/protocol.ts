@@ -42,6 +42,8 @@ export type Gun = {
   slot: number
   held: boolean
   want: boolean
+  /** A grenade held ready to throw: 0 none, 1 far, 2 a lob. */
+  prime: number
 }
 /** A grenade in flight, 0 a fragmentation one and 1 a smoke, or 2 for an open cloud. */
 export type Nade = {
@@ -110,6 +112,7 @@ export class Decoder {
       delay = byte(),
       reload = byte(),
       respawn = byte(),
+      prime = byte(),
       recoil = float()
     const players = this.players.slice()
     for (let i = 0; i < 16; i++) {
@@ -175,6 +178,7 @@ export class Decoder {
       delay,
       reload,
       respawn,
+      prime,
       recoil,
       players,
       nades,

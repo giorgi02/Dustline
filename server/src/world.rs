@@ -29,7 +29,7 @@ pub struct Rules {
 /// Both grenades fly alike. For the smoke, the weapon's range is the radius of its cloud.
 #[derive(Deserialize)]
 pub struct Throw {
-    /// Ticks from the click until the grenade leaves the hand.
+    /// Ticks from the release of the button until the grenade leaves the hand.
     pub wind: u8,
     pub far: f32,
     pub near: f32,

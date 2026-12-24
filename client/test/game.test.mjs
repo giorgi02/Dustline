@@ -7,6 +7,8 @@ import { step, speed, predict, keep, clear, setMap, maps, R } from '../src/physi
 import { sample, slash, stab, strikePose } from '../src/melee.ts'
 import { gripOf, palm, progress, reloadPose, reloads, slideAt } from '../src/reload.ts'
 import { Sound } from '../src/audio.ts'
+import { Surfaces } from '../src/tracers.ts'
+import * as T from 'three'
 import { run, sleep, url, base } from './harness.mjs'
 import { traffic } from './load.mjs'
 const cmd = (flags = 0) => ({ flags, seq: 1, weapon: 0, yaw: 0, pitch: 0 })
@@ -134,23 +136,39 @@ test('grenades are thrown once, and a spent one cannot be drawn', () => {
   for (const [slot, flags] of [[3, 128], [4, 512]]) {
     assert.equal(run(slot, 0, R.switch + 2), 0)
     assert.equal(gun.slot, slot)
-    assert.equal(run(slot, flags, 200), 1)
+    // Holding the button readies it, letting go throws, and only once.
+    assert.equal(run(slot, flags, 200), 0)
+    assert.equal(gun.prime, flags === 128 ? 1 : 2)
+    assert.equal(run(slot, 0, 1), 1)
     assert.equal(gun.ammo[slot], 0)
+    run(slot, flags, 60)
+    assert.equal(run(slot, 0, 60), 0)
     run(0, 0, 60)
     run(slot, 0, 60)
     assert.equal(gun.slot, 0)
   }
+  // Another weapon puts a readied grenade away unused.
+  gun.ammo[3] = 1
+  run(3, 0, 30)
+  run(3, 128, 10)
+  assert.equal(run(0, 0, 60), 0)
+  assert.deepEqual([gun.slot, gun.prime, gun.ammo[3]], [0, 0, 1])
+  // Adding the primary button turns a lob into a throw, in whatever order they are released.
+  run(3, 0, 30)
+  for (const flags of [512, 640, 512]) run(3, flags, 5)
+  assert.equal(gun.prime, 1)
+  assert.equal(run(3, 0, 5), 1)
   // A click during the draw is kept for the throw, like one with the knife.
   assert.equal(keep(128, 0, { ...gun, slot: 3, delay: 5 }, 3), 128)
 })
 test('grenades in a state packet', () => {
-  const packet = new Uint8Array(59 + 1 + 20)
+  const packet = new Uint8Array(60 + 1 + 20)
   const d = new DataView(packet.buffer)
   packet[0] = 131
-  packet[59] = 2
-  packet.set([7, 1, 1, 20], 60)
-  for (const [i, v] of [150, 7, -2000].entries()) d.setInt16(64 + i * 2, v, true)
-  packet.set([8, 0, 2, 192], 70)
+  packet[60] = 2
+  packet.set([7, 1, 1, 20], 61)
+  for (const [i, v] of [150, 7, -2000].entries()) d.setInt16(65 + i * 2, v, true)
+  packet.set([8, 0, 2, 192], 71)
   const { nades } = new Decoder().read(packet.buffer)
   assert.deepEqual(nades, [
     { id: 263, kind: 1, age: 80, p: [1.5, 0.07, -20] },
@@ -361,3 +379,25 @@ test('team room is separate, holds eight a side and reports both teams', { timeo
     }
   }),
 )
+test('bullet holes find the drawn surface in front of a wall', () => {
+  // A door stands 7 cm out from the wall that stops the bullet.
+  const scenery = new T.Group()
+  const wall = new T.Mesh(new T.BoxGeometry(6, 4, 1)),
+    door = new T.Mesh(new T.BoxGeometry(1, 2, 0.14))
+  wall.position.set(10, 2, -5.5)
+  door.position.set(10, 1, -5)
+  scenery.add(wall, door)
+  const surfaces = new Surfaces(scenery),
+    ray = new T.Ray()
+  const shoot = (x, y) => surfaces.meet(new T.Vector3(x, y, -4.6), new T.Vector3(x, y, -5.06), ray)
+  for (const [x, y, z] of [
+    [10.2, 1, -4.93],
+    [12, 1, -5],
+    [10.2, 3, -5],
+  ]) {
+    const hit = shoot(x, y)
+    assert(Math.abs(hit.point.z - z) < 1e-6, x + ' ' + y)
+    assert(hit.normal.distanceTo(new T.Vector3(0, 0, 1)) < 1e-6)
+  }
+  assert.equal(shoot(14, 1), undefined)
+})

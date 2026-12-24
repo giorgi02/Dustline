@@ -1,5 +1,5 @@
 import type { Vec } from './protocol.ts'
-import { blast, bounce, hiss, shot, swing, footstep, handling, impact, toss } from './synth.ts'
+import { blast, bounce, hiss, shot, swing, footstep, handling, impact, pin } from './synth.ts'
 import { reloads } from './reload.ts'
 import { R } from './physics.ts'
 
@@ -44,7 +44,7 @@ export class Sound {
       takes(4, () => shot(c.sampleRate, true)),
       takes(3, () => swing(c.sampleRate, false)),
       takes(3, () => swing(c.sampleRate, true)),
-      takes(2, () => toss(c.sampleRate)),
+      takes(2, () => swing(c.sampleRate, true)),
     ]
     this.steps = takes(8, () => footstep(c.sampleRate))
     this.handling = [0, 1, 2].map((kind) => takes(1, () => handling(c.sampleRate, kind))[0])
@@ -72,8 +72,8 @@ export class Sound {
     }
     // The knife in a body, then on a wall.
     for (const wall of [0, 1]) this.buffers[11 + wall] = takes(1, () => impact(c.sampleRate, !!wall))[0]
-    // An explosion, a grenade that bounces and one that lets out its smoke.
-    for (const [i, render] of [blast, bounce, hiss].entries())
+    // An explosion, a grenade that bounces, one that lets out its smoke and the pin.
+    for (const [i, render] of [blast, bounce, hiss, pin].entries())
       this.buffers[13 + i] = takes(1, () => render(c.sampleRate))[0]
   }
   volume(v: number) {
