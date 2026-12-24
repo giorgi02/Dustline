@@ -1,10 +1,9 @@
-/** Milliseconds, then an offset X, Y, Z in metres and a pitch, yaw and roll in radians. */
-type Key = [number, number, number, number, number, number, number]
-type Track = Key[]
+/** Rows of a time and the values at it. For the knife these are milliseconds, X, Y, Z in metres, pitch, yaw and roll. */
+export type Track = number[][]
 
 /** The knife at rest: low on the right, the point towards the crosshair, the edge turned slightly in. */
 const rest = [0.158, -0.128, -0.37, 0.4, 0.36, -0.3]
-const at = (time: number): Key => [time, ...rest] as unknown as Key
+const at = (time: number) => [time, ...rest]
 
 // The server resolves a strike on the tick of the click, so both attacks wind up for only a few
 // frames, land fast and spend most of their cooldown on the way back.
@@ -29,7 +28,7 @@ export const slash: Track = [
 ]
 
 /**
- * Reads a track at a time in milliseconds. The cubic passes through every key without
+ * Reads a track at a time in its own unit. The cubic passes through every key without
  * overshooting it, so speed carries through a strike and a turning point eases.
  */
 export function sample(track: Track, time: number) {
@@ -47,7 +46,7 @@ export function sample(track: Track, time: number) {
   const span = track[i + 1][0] - track[i][0],
     u = (t - track[i][0]) / span,
     v = 1 - u
-  return rest.map(
+  return track[i].slice(1).map(
     (_, n) =>
       track[i][n + 1] * (1 + 2 * u) * v * v +
       tangent(i, n + 1) * span * u * v * v +
@@ -64,7 +63,10 @@ const strikes = {
 }
 /** The two poses to mix at this time and the share of the second, or nothing once the strike is over. */
 export function strikePose(slashing: boolean, time: number) {
-  const keys = slashing ? strikes.slash : strikes.stab
+  return blend(slashing ? strikes.slash : strikes.stab, time)
+}
+/** Reads a list of times and poses in the same way. */
+export function blend(keys: number[][], time: number) {
   const i = keys.findIndex(([t]) => time < t)
   if (i < 1) return
   const [t0, from] = keys[i - 1],

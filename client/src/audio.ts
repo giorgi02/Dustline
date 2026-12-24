@@ -1,5 +1,7 @@
 import type { Vec } from './protocol.ts'
-import { shot, swing, footstep } from './synth.ts'
+import { shot, swing, footstep, handling } from './synth.ts'
+import { reloads } from './reload.ts'
+import { R } from './physics.ts'
 
 export class Sound {
   ctx?: AudioContext
@@ -11,6 +13,10 @@ export class Sound {
   // The last step take of each player, then the last attack take of each player.
   private previous = new Int8Array(32).fill(-1)
   buffers: AudioBuffer[] = []
+  /** The parts of a reload, in the order of reload.ts. */
+  private handling: AudioBuffer[] = []
+  /** What each player's reload has yet to sound, with its start time. */
+  private queued: [AudioBufferSourceNode, number][][] = []
   start() {
     if (this.ctx) {
       void this.ctx.resume()
@@ -36,6 +42,7 @@ export class Sound {
       takes(3, () => swing(c.sampleRate, true)),
     ]
     this.steps = takes(8, () => footstep(c.sampleRate))
+    this.handling = [0, 1, 2].map((kind) => takes(1, () => handling(c.sampleRate, kind))[0])
     // The other cues, by number: short transients with a filtered noise tail and pitch sweep.
     for (const [cue, seconds, freq, noise, cut, gain] of [
       [3, 0.12, 890, 0.74, 0.9, 0.3],
@@ -83,18 +90,22 @@ export class Sound {
     const pick = Math.floor(Math.random() * (last < 0 ? takes.length : takes.length - 1))
     return takes[(this.previous[key] = last >= 0 && pick >= last ? pick + 1 : pick)]
   }
+  /** Drops the rest of a player's reload, or of everyone's. A part that already sounds rings out. */
+  hush(actor?: number) {
+    this.queued.forEach((list, i) => {
+      if (actor !== undefined && actor !== i) return
+      for (const [src, start] of list.splice(0)) if (start > this.ctx!.currentTime) src.stop()
+    })
+  }
   play(kind: number, id = 0, p?: Vec, actor = 0) {
+    if (kind === 2 || kind === 3) this.hush(actor)
     const c = this.ctx
     if (!c || !this.master?.gain.value) return
     const samples =
       kind === 1 || kind === 4
         ? [[0, 0]]
         : kind === 2
-          ? [
-              [3, 0],
-              [10, 0.44],
-              [3, 1.09],
-            ]
+          ? reloads[id].cues.map(([part, time]) => [part, (time * R.weapons[id].reload) / R.hz])
           : kind === 3
             ? [
                 [10, 0],
@@ -108,7 +119,7 @@ export class Sound {
         ? this.take(this.steps, actor & 15)
         : kind === 1
           ? this.take(this.shots[id], 16 + (actor & 15))
-          : this.buffers[i]
+          : (kind === 2 ? this.handling : this.buffers)[i]
       src.playbackRate.value = 0.95 + Math.random() * 0.1
       let out: AudioNode = src
       if (step) {
@@ -128,6 +139,7 @@ export class Sound {
         pan.connect(this.master)
       } else out.connect(step ? this.selfSteps! : this.master)
       src.start(c.currentTime + time)
+      if (kind === 2) (this.queued[actor] ??= []).push([src, c.currentTime + time])
     }
   }
 }

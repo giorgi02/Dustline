@@ -3,6 +3,7 @@ import { clone } from 'three/examples/jsm/utils/SkeletonUtils.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { R } from './physics.ts'
 import { strikePose } from './melee.ts'
+import { reloadPose, reloads } from './reload.ts'
 
 const V = T.Vector3,
   Q = T.Quaternion
@@ -62,6 +63,8 @@ export type Character = {
   scale: number
   grips: Pose[]
   mounts: T.Matrix4[]
+  /** Where each gun's magazine sits in the left hand that holds it. */
+  carries: T.Matrix4[]
   stances: Pose[]
 }
 type Triple = [number, number, number]
@@ -73,15 +76,24 @@ const knifePoses: { twist: number; at: Triple; angle: Triple; guard: Triple }[] 
   { twist: -0.55, at: [0.46, 1.48, -0.36], angle: [0.75, -0.35, -1], guard: [-0.1, 1.3, -0.26] },
   { twist: 0.5, at: [-0.14, 1.2, -0.54], angle: [0, 1.2, -1.35], guard: [-0.24, 1.18, -0.1] },
 ]
+/**
+ * Where the left wrist goes in a reload of each gun, in the order of reload.ts after the first.
+ * The reach for the magazine is then corrected until the fist closes on it.
+ */
+const reaches: Triple[][] = [
+  [[0.035, 1.19, -0.335], [-0.2, 1.02, -0.13], [0.035, 1.36, -0.2]],
+  [[-0.035, 1.2, -0.395], [-0.2, 1.02, -0.13], [-0.04, 1.42, -0.34]],
+]
+/** The part of each magazine the fist holds, relative to the gun. */
+const holds: Triple[] = [[0, -0.17, -0.21], [0, -0.155, 0.022]]
 const jointNames = (o: T.Object3D) => o.name.replace('mixamorig', '')
+/** The middle of a curled finger. */
+const curled = (rig: T.Object3D, finger: string) =>
+  [1, 2, 3].reduce((sum, j) => sum.add(pos(bone(rig, finger + j))), new V()).divideScalar(3)
 /** Places the knife in the closed right hand: the handle runs through the curl of the fingers. */
 function fist(rig: T.Object3D) {
-  const middle = (finger: string) =>
-    [1, 2, 3]
-      .reduce((sum, j) => sum.add(pos(bone(rig, 'RightHand' + finger + j))), new V())
-      .divideScalar(3)
-  const index = middle('Index'),
-    pinky = middle('Pinky')
+  const index = curled(rig, 'RightHandIndex'),
+    pinky = curled(rig, 'RightHandPinky')
   const fingers = pos(bone(rig, 'RightHandMiddle1')).sub(pos(bone(rig, 'RightHand'))).normalize()
   // The handle crosses the palm at a slant, so the blade leans from the knuckle row towards the fingers.
   const blade = index.clone().sub(pinky).normalize().addScaledVector(fingers, 0.5).normalize()
@@ -91,8 +103,16 @@ function fist(rig: T.Object3D) {
     .makeBasis(spine.clone().cross(back), spine, back)
     .setPosition(index.add(pinky).multiplyScalar(0.5))
 }
-/** Solves the arms for a weapon. Entries of `grips` past the three slots are strikes with the knife. */
-function pose({ source, grips, mounts }: Character, slot: number, knife = knifePoses[0]) {
+/**
+ * Solves the arms for a weapon. Entries of `grips` past the three slots are strikes with the knife,
+ * then the reaches of the left hand in the reloads.
+ */
+function pose(
+  { source, grips, mounts, carries }: Character,
+  slot: number,
+  knife = knifePoses[0],
+  reach?: Triple,
+) {
   const rig = clone(source),
     chest = bone(rig, 'Spine2'),
     head = bone(rig, 'Head')
@@ -103,7 +123,7 @@ function pose({ source, grips, mounts }: Character, slot: number, knife = knifeP
   const mount = [new V(0.115, 1.405, -0.253), new V(0.034, 1.425, -0.51), new V(...knife.at)][slot]
   const angle = slot === 2 ? new Q().setFromEuler(new T.Euler(...knife.angle)) : new Q()
   // The guns ride on the chest. The knife stays in the hand, which moves it through the strikes.
-  if (slot < 2) {
+  if (slot < 2 && !reach) {
     chest.updateWorldMatrix(true, false)
     mounts.push(
       chest.matrixWorld
@@ -123,7 +143,9 @@ function pose({ source, grips, mounts }: Character, slot: number, knife = knifeP
             // The knife places its own wrist below.
             mount.clone(),
           ]
-        : [new V(-0.012, 1.313, -0.389), new V(-0.037, 1.305, -0.365), new V(...knife.guard)]
+        : reach
+          ? [new V(...reach), new V(...reach)]
+          : [new V(-0.012, 1.313, -0.389), new V(-0.037, 1.305, -0.365), new V(...knife.guard)]
     )[slot]
     // The bind pose has horizontal arms with the palms facing down.
     const roll = s < 0 && slot === 0 ? 2.24 : -s * 1.47
@@ -154,7 +176,17 @@ function pose({ source, grips, mounts }: Character, slot: number, knife = knifeP
       end.copy(angle).multiply(grip).multiply(rot(wrist))
       target.copy(pos(wrist)).applyMatrix4(held.invert()).applyQuaternion(angle).add(mount)
     }
-    limb(bone(rig, side + 'Arm'), bone(rig, side + 'ForeArm'), wrist, target, new V(s * 0.64, -1, 0.24), end)
+    const bend = () =>
+      limb(bone(rig, side + 'Arm'), bone(rig, side + 'ForeArm'), wrist, target, new V(s * 0.64, -1, 0.24), end)
+    bend()
+    if (s < 0 && reach && reach === reaches[slot][0]) {
+      const middle = curled(rig, 'LeftHandIndex').add(curled(rig, 'LeftHandPinky')).multiplyScalar(0.5)
+      target.add(mount).add(new V(...holds[slot])).sub(middle)
+      bend()
+      carries.push(
+        wrist.matrixWorld.clone().invert().multiply(new T.Matrix4().compose(mount, angle, new V(1, 1, 1))),
+      )
+    }
   }
   const pose: Pose = new Map()
   rig.traverse((o) => {
@@ -206,9 +238,10 @@ export async function loadCharacter(url: string): Promise<Character> {
     if (tracks.length < 6) throw new Error('Incomplete clip ' + name + ' in ' + url)
     return new T.AnimationClip(name, clip.duration, tracks)
   })
-  const character: Character = { source, clips, scale, grips: [], mounts: [], stances: [] }
+  const character: Character = { source, clips, scale, grips: [], mounts: [], carries: [], stances: [] }
   for (let slot = 0; slot < 3; slot++) pose(character, slot)
   for (const strike of knifePoses.slice(1)) pose(character, 2, strike)
+  for (const [slot, list] of reaches.entries()) for (const reach of list) pose(character, slot, undefined, reach)
   stance(character, true)
   stance(character, false)
   return character
@@ -229,7 +262,11 @@ const shadowMaterial = new T.MeshBasicMaterial({
   depthWrite: false,
   transparent: true,
 })
-export function operator({ source, clips, scale, grips, mounts, stances }: Character, weapons: T.Mesh[]) {
+export function operator(
+  { source, clips, scale, grips, mounts, carries, stances }: Character,
+  weapons: T.Mesh[],
+  apart: { bare: T.BufferGeometry; magazine: T.Mesh }[],
+) {
   const root = new T.Group(),
     rig = clone(source)
   const hips = bone(rig, 'Hips'),
@@ -251,6 +288,13 @@ export function operator({ source, clips, scale, grips, mounts, stances }: Chara
     ;(i === 2 ? fist : chest).add(w)
     return w
   })
+  const magazines = apart.map(({ magazine }, i) => {
+    const m = magazine.clone()
+    carries[i].decompose(m.position, m.quaternion, m.scale)
+    m.visible = false
+    bone(rig, 'LeftHand').add(m)
+    return m
+  })
   const bind = (p: Pose) => Array.from(p, ([name, q]) => ({ joint: bone(rig, name), q }))
   const arms = grips.map(bind),
     legs = stances.map(bind)
@@ -262,6 +306,7 @@ export function operator({ source, clips, scale, grips, mounts, stances }: Chara
     phase = 0,
     duck = 0
   let striking = false,
+    reloading = false,
     slash = false,
     clock = 0
   function strike(kind: boolean) {
@@ -277,6 +322,7 @@ export function operator({ source, clips, scale, grips, mounts, stances }: Chara
     crouched: boolean,
     ground: boolean,
     snap = false,
+    reload = 0,
   ) {
     if (snap) {
       velocity = speed
@@ -303,6 +349,18 @@ export function operator({ source, clips, scale, grips, mounts, stances }: Chara
         if (slot === 2) for (const { joint, q } of arms[2]) joint.quaternion.copy(q)
       }
     }
+    const step = reload && slot < 2 ? reloadPose(reloads[slot], reload) : undefined
+    if (step) {
+      const at = (i: number) => arms[i ? 2 + knifePoses.length + slot * 3 + i - 1 : slot]
+      at(step.from).forEach(({ joint, q }, i) => joint.quaternion.slerpQuaternions(q, at(step.to)[i].q, step.mix))
+    } else if (reloading) for (const { joint, q } of arms[slot]) joint.quaternion.copy(q)
+    if (step || reloading)
+      magazines.forEach((m, i) => {
+        const { take, seat } = reloads[i]
+        m.visible = !!step && i === slot && reload > take && reload < seat
+        held[i].geometry = m.visible ? apart[i].bare : weapons[i].geometry
+      })
+    reloading = !!step
     velocity += (speed - velocity) * Math.min(1, dt * 14)
     duck += ((crouched ? 1 : 0) - duck) * Math.min(1, dt * 21)
     const moving = Math.min(1, velocity / 1.2)

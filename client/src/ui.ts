@@ -169,7 +169,11 @@ export function hud(s: Snapshot, id: number, g: Gun, tab: boolean) {
   markup('health','<small>✚</small> ' + me.hp)
   text(
     'hint',
-    g.reload ? 'Reloading' : j !== 2 && !g.ammo[j] && !g.reserve[j] ? 'Empty · Switch weapon' : '',
+    !me.hp || s.results
+      ? ''
+      : g.reload
+        ? 'Reloading'
+        : j !== 2 && !g.ammo[j] && !g.reserve[j] ? 'Empty · Switch weapon' : '',
   )
   $('dead').hidden = !!me.hp || s.results
   $('cross').hidden = !me.hp || s.results

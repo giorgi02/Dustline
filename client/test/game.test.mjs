@@ -5,6 +5,8 @@ import { once } from 'node:events'
 import { Decoder, join, input, scale } from '../src/protocol.ts'
 import { step, speed, predict, clear, setMap, maps, R } from '../src/physics.ts'
 import { sample, slash, stab, strikePose } from '../src/melee.ts'
+import { gripOf, palm, progress, reloadPose, reloads, slideAt } from '../src/reload.ts'
+import { Sound } from '../src/audio.ts'
 import { run, sleep, url, base } from './harness.mjs'
 import { traffic } from './load.mjs'
 const cmd = (flags = 0) => ({ flags, seq: 1, weapon: 0, yaw: 0, pitch: 0 })
@@ -137,6 +139,74 @@ test('knife animations start and end at rest, stay continuous and fit their cool
       a.forEach((v, i) => assert(Math.abs(v - b[i]) < (i < 3 ? 0.015 : 0.06), t + ' ' + i))
     }
   }
+})
+test('reload animations start and end at rest, stay continuous and keep the magazine in the hand', () => {
+  for (const [slot, plan] of reloads.entries()) {
+    const total = (R.weapons[slot].reload * 1000) / R.hz
+    for (const time of [0, 1]) assert(sample(plan.gun, time).every((v) => v === 0))
+    // The rifle's left hand returns to the handguard. The pistol's stays below the view.
+    if (slot === 0) for (const time of [0, 1]) assert.deepEqual(sample(plan.hand, time), palm)
+    else for (const time of [0, 1]) assert(sample(plan.hand, time)[1] < -0.5)
+    for (const track of [plan.gun, plan.hand, plan.slide].filter(Boolean)) {
+      assert.deepEqual([track[0][0], track.at(-1)[0]], [0, 1])
+      track.slice(1).forEach((key, i) => assert(key[0] > track[i][0]))
+      for (let t = 1; t <= total; t++) {
+        const [a, b] = [sample(track, (t - 1) / total), sample(track, t / total)]
+        // No jump larger than 1 cm or 0.04 rad in a millisecond.
+        a.forEach((v, i) => assert(Math.abs(v - b[i]) < (i < 3 ? 0.01 : 0.04), slot + ' ' + t + ' ' + i))
+      }
+    }
+    // The magazine changes owner without moving only if the hand holds it the same way both times.
+    for (const time of [plan.take, plan.seat])
+      sample(plan.hand, time).forEach((v, i) => assert(Math.abs(v - gripOf(slot)[i]) < 1e-9))
+    const times = plan.cues.map(([, time]) => time)
+    assert.deepEqual(times, [...times].sort())
+    assert(times[0] <= plan.take && times[1] <= plan.seat && times[2] < plan.loose)
+    // Other players see the same order of events.
+    assert.deepEqual([reloadPose(plan, 0).from, reloadPose(plan, 0.999).to], [0, 0])
+    assert.equal(reloadPose(plan, plan.take).mix, 0)
+    assert(!reloadPose(plan, 1))
+  }
+  assert.deepEqual([progress(0, 98, 0.5), progress(98, 98, 0), progress(1, 98, 1)], [0, 0, 1])
+  // An empty pistol stays open until the slide is let go. Otherwise it only opens when pulled.
+  assert.deepEqual([slideAt(0, true), slideAt(0.5, true), slideAt(1, true)], [0.039, 0.039, 0])
+  assert.deepEqual([slideAt(0, false), slideAt(0.5, false), slideAt(reloads[1].loose, false)], [0, 0, 0.045])
+})
+test('a cut reload stops the sounds it has yet to play', () => {
+  const started = []
+  const node = () => ({ gain: { value: 1 }, connect() {} })
+  const ctx = {
+    currentTime: 10,
+    sampleRate: 8000,
+    createGain: node,
+    createBuffer: (_, n) => ({ getChannelData: () => new Float32Array(n) }),
+    createBufferSource: () => ({
+      playbackRate: {},
+      connect() {},
+      start(at) {
+        this.at = at
+        started.push(this)
+      },
+      stop() {
+        this.stopped = true
+      },
+    }),
+  }
+  globalThis.AudioContext = function () {
+    return ctx
+  }
+  const sound = new Sound()
+  sound.start()
+  sound.play(2, 0, undefined, 3)
+  sound.play(2, 1, undefined, 4)
+  assert.deepEqual(started.map((s) => s.at), reloads.flatMap(({ cues }, i) => cues.map(([, t]) => 10 + (t * R.weapons[i].reload) / R.hz)))
+  // One second in, the first part has sounded. Changing the weapon drops the rest of that player only.
+  ctx.currentTime = 11
+  sound.play(3, 1, undefined, 3)
+  assert.deepEqual(started.slice(0, 6).map((s) => !!s.stopped), [false, true, true, false, false, false])
+  sound.hush()
+  assert.deepEqual(started.slice(0, 6).map((s) => !!s.stopped), [false, true, true, false, false, true])
+  delete globalThis.AudioContext
 })
 test(
   'Rust server and TS client agree on movement, capacity, malformed inputs and disconnects',

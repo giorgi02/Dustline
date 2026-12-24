@@ -1,8 +1,9 @@
 import * as T from 'three'
 import { town } from './town.ts'
 import { lights } from './geometry.ts'
-import { hands, soldier } from './models.ts'
+import { hands, place, soldier } from './models.ts'
 import { sample, slash, stab } from './melee.ts'
+import { progress, reloads, slideAt } from './reload.ts'
 import { R, speed } from './physics.ts'
 import { characterOf, characters, seats, sides } from './teams.ts'
 import type { Body, Gun, Shot, Snapshot, Vec } from './protocol.ts'
@@ -58,6 +59,8 @@ export class View {
   lastFire = -1
   /** The latest knife attack of the local player. */
   strike = { slash: false, time: -1000 }
+  /** When each remote player last began a reload that nothing has cut short. */
+  reloading = Array.from({ length: seats }, () => -Infinity)
   swap = -1
   bob = 0
   eye = 0
@@ -165,6 +168,7 @@ export class View {
       const next = b.players[i],
         kind = next?.life && i !== id ? characterOf(next.team, next.figure) : -1
       this.marks[i].visible = false
+      if (!next?.hp) this.reloading[i] = -Infinity
       // A seat changes character with its team or, in the free-for-all, with a new life.
       this.people[i].forEach((other, k) => {
         if (!other || k === kind) return
@@ -190,6 +194,8 @@ export class View {
         this.marks[i].position.set(x, y + (next.duck ? R.duck : R.height) + 0.3, z)
       }
       const dy = next.yaw - old.yaw
+      const since = now - this.reloading[i],
+        total = (R.weapons[next.slot].reload * 1000) / R.hz
       const dist = Math.hypot(root.position.x - x, root.position.z - z)
       const snap = !root.parent || model.life !== next.life
       const speed = !snap && dt > 0 ? Math.min(dist / dt, 8) : 0
@@ -210,6 +216,7 @@ export class View {
         next.duck,
         next.ground,
         snap,
+        since > 0 && since < total ? since / total : 0,
       )
     }
   }
@@ -226,6 +233,7 @@ export class View {
     history: Snapshot[],
     at: number,
     id: number,
+    lead: number,
   ) {
     const r = this.renderer,
       cam = this.cam,
@@ -258,7 +266,7 @@ export class View {
     r.clear()
     r.render(this.scene, cam)
     if (!hp) return
-    const { root: g, magazine, slide, arm } = this.models[j]
+    const { root: g, magazine, slide, arm, hand, hold } = this.models[j]
     for (const m of this.models) m.root.visible = m.root === g
     if (this.slot !== j) {
       this.slot = j
@@ -267,13 +275,9 @@ export class View {
     const run = b.ground ? speed(b) : 0
     this.bob += dt * run * 2
     const kick = Math.max(0, 1 - (now - this.lastFire) / 115)
-    const reload = gun.reload ? Math.sin((Math.PI * gun.reload) / R.weapons[j].reload) : 0
+    const reload = progress(gun.reload, R.weapons[j].reload, lead)
     if (slide)
-      slide.position.z = gun.ammo[j] === 0 && !gun.reload ? 0.039 : 0.045 * Math.sin(Math.PI * kick)
-    if (magazine) {
-      const pull = reload ** 4
-      magazine.position.set(-0.018 * pull, -0.23 * pull, (j === 0 ? -0.04 : 0.045) * pull)
-    }
+      slide.position.z = Math.max(slideAt(reload, !gun.ammo[j]), 0.045 * Math.sin(Math.PI * kick))
     const change = Math.max(0, 1 - (now - this.swap) / 255)
     const swayX = Math.sin(this.bob) * run * 0.0013,
       swayY = Math.cos(this.bob * 2) * run * 0.0008
@@ -289,12 +293,20 @@ export class View {
       const aim = g.worldToLocal(this.reach.copy(elbow)).sub(arm.position).normalize()
       arm.quaternion.setFromUnitVectors(forearm, aim)
     } else {
+      const plan = reloads[j]
+      const [x, y, z, pitch, yaw, roll] = sample(plan.gun, reload)
       g.position.set(
-        (j === 0 ? 0.212 : 0.181) + swayX,
-        (j === 0 ? -0.17 : -0.127) + swayY - reload * 0.106 - change * 0.26,
-        (j === 0 ? -0.428 : -0.401) + kick * 0.045,
+        (j === 0 ? 0.212 : 0.181) + swayX + x,
+        (j === 0 ? -0.17 : -0.127) + swayY + y - change * 0.26,
+        (j === 0 ? -0.428 : -0.401) + kick * 0.045 + z,
       )
-      g.rotation.set(0.028 + kick * 0.086 + reload * 0.48, 0.149, -reload * 0.8 - 0.048)
+      g.rotation.set(0.028 + kick * 0.086 + pitch, 0.149 + yaw, roll - 0.048)
+      // The left hand lives on the rifle and only visits the pistol.
+      hand!.visible = j === 0 || reload > 0
+      place(hand!, sample(plan.hand, reload))
+      magazine!.matrix.identity()
+      if (reload > plan.take && reload < plan.seat) magazine!.matrix.multiplyMatrices(hand!.matrix, hold)
+      magazine!.matrix.decompose(magazine!.position, magazine!.quaternion, magazine!.scale)
     }
     this.flash.visible = this.fx && j !== 2 && now - this.lastFire < 51
     if (this.flash.visible) {

@@ -95,6 +95,50 @@ export function shot(rate: number, pistol: boolean) {
   return level(filter(out, rate, 'low', 6500), pistol ? 0.55 : 0.6, rate)
 }
 
+/** One metal part striking another: a tick of noise and a few short ringing modes. */
+function clack(x: Float32Array, rate: number, start: number, pitch: number, decay: number, gain: number) {
+  const from = Math.floor(start * rate)
+  for (let i = from; i < x.length; i++) {
+    const t = (i - from) / rate
+    let ring = 0
+    for (const [ratio, share] of [[1, 0.6], [1.83, 0.3], [2.71, 0.18]])
+      ring += share * Math.sin(2 * Math.PI * pitch * ratio * t) * Math.exp((-t * ratio) / decay)
+    x[i] += gain * (hit(t, 0.0003, decay) * ring + 0.7 * (Math.random() * 2 - 1) * hit(t, 0.0003, 0.004))
+  }
+}
+/** Two parts sliding along each other between two times. */
+const scrape = (rate: number, seconds: number, from: number, to: number) =>
+  level(
+    filter(
+      noise(rate, seconds, (t) => (t > from && t < to ? Math.sin((Math.PI * (t - from)) / (to - from)) : 0)),
+      rate,
+      'band',
+      2100,
+    ),
+    1,
+  )
+
+/**
+ * The hands at work in a reload. 0 frees the magazine and draws it out, 1 seats a new one with a
+ * low knock, 2 pulls the bolt or slide back and lets it slam forward.
+ */
+export function handling(rate: number, kind: number) {
+  const seconds = [0.2, 0.18, 0.24][kind]
+  const out = scrape(rate, seconds, ...([[0.02, 0.15], [0, 0.03], [0.01, 0.075]][kind] as [number, number]))
+  for (let i = 0; i < out.length; i++) out[i] *= [0.16, 0.12, 0.2][kind]
+  if (kind === 0) clack(out, rate, 0, 1650, 0.012, 0.7)
+  if (kind === 1) {
+    clack(out, rate, 0.02, 330, 0.024, 0.9)
+    clack(out, rate, 0.026, 1350, 0.014, 0.6)
+  }
+  if (kind === 2) {
+    clack(out, rate, 0.004, 1150, 0.012, 0.45)
+    clack(out, rate, 0.09, 720, 0.022, 1)
+    clack(out, rate, 0.093, 1900, 0.012, 0.45)
+  }
+  return level(filter(out, rate, 'low', 6500), [0.24, 0.32, 0.34][kind], rate)
+}
+
 /**
  * Air over the blade: noise that swells and brightens towards the middle of the strike.
  * A slash moves more air for longer than a stab.

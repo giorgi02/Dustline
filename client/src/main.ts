@@ -310,7 +310,7 @@ function fixed() {
   const action = predict(body, gun, cmd)
   if (action) {
     const slash = action === 1 && slashes(gun.slot, cmd.flags)
-    sound.play(action, gun.slot + (slash ? 1 : 0))
+    sound.play(action, gun.slot + (slash ? 1 : 0), undefined, id)
     if (action === 1 && gun.slot === 2) view!.strike = { slash, time: clock() }
     else if (action === 1) view!.lastFire = clock()
   }
@@ -350,6 +350,8 @@ function reconcile(s: Snapshot) {
     at = s.tick - 4
   }
   state = s
+  // A reload ends with its player or the round.
+  for (let i = 0; i < seats; i++) if (s.results || !s.players[i]?.hp) sound.hush(i)
   snaps++
   received = clock()
   history.push(s)
@@ -433,6 +435,7 @@ function start(name: string, side: number) {
       const e = packet
       if (e.actor !== id || e.kind >= 4)
         sound.play(e.kind, e.weapon + (e.info & 4 ? 1 : 0), e.actor === id ? undefined : e.start, e.actor)
+      if (e.kind === 2 || e.kind === 3) view!.reloading[e.actor] = e.kind === 2 ? clock() : -Infinity
       if (e.kind === 1) {
         view!.effect(e, e.actor === id)
         if (e.actor === id && e.victim !== 255) sound.play(7)
@@ -448,6 +451,7 @@ function start(name: string, side: number) {
     if (ws !== socket) return
     ws = undefined
     connected = false
+    sound.hush()
     dragLook = false
     if (locked()) document.exitPointerLock()
     $('lobby').hidden = false
@@ -505,7 +509,8 @@ function frame(now: number) {
     offset[k] *= Math.exp(-elapsed * 25)
     cameraOffset[k] = offset[k] + (moving ? fraction * body.v[k] : 0)
   }
-  view.draw(now, elapsed, body, gun, yaw, pitch, life, s.players[id]!.hp, cameraOffset, history, at, id)
+  const lead = moving ? fraction * R.hz : 0
+  view.draw(now, elapsed, body, gun, yaw, pitch, life, s.players[id]!.hp, cameraOffset, history, at, id, lead)
   sound.listen(body.p, yaw)
   if (now - lastStats >= 1000) {
     const sec = (now - lastStats) / 1000
