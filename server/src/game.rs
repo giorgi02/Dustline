@@ -562,7 +562,11 @@ impl Game {
             if action == 1 && p.guns.slot < 2 {
                 fire |= 1 << id
             } else if action == 1 {
-                let slash = slashes(p.guns.slot, p.input);
+                // The attack keeps the button of its own command, even if a second one ran in this tick.
+                let slash = match p.guns.slot {
+                    2 => p.strike.is_some_and(|s| s.slash),
+                    _ => p.toss.is_some_and(|(_, _, lob)| lob),
+                };
                 let range = match p.guns.slot {
                     2 if slash => R.slash.range,
                     2 => R.weapons[2].range,
@@ -642,8 +646,6 @@ impl Game {
     fn blast(&mut self, id: usize, p: V) {
         let map = &MAPS[self.map];
         let w = &R.weapons[3];
-        // Off the ground, so that the surface it lies on gives no cover.
-        let from = [p[0], p[1] + 0.1, p[2]];
         for j in 0..N {
             let Some(q) = &self.players[j] else { continue };
             let thrower = &self.players[id].as_ref().unwrap().stats;
@@ -654,8 +656,8 @@ impl Game {
             let near = [0.2, h / 2., h - 0.2]
                 .map(|up| [x, y + up, z])
                 .into_iter()
-                .filter(|&part| map.trace(from, sub(part, from)) >= 1.)
-                .map(|part| (length(sub(part, from)), part))
+                .filter(|&part| map.trace(p, sub(part, p)) >= 1.)
+                .map(|part| (length(sub(part, p)), part))
                 .min_by(|a, b| a.0.total_cmp(&b.0));
             let Some((dist, part)) = near else { continue };
             let damage = w.damage * (1. - dist / w.range);

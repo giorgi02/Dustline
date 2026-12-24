@@ -58,6 +58,8 @@ export function cloudAt(age: number) {
   return { size: 0.15 + 0.85 * grown, density: T.MathUtils.smoothstep(left, 0, thin) }
 }
 type Cloud = { root: T.Group; paints: (T.SpriteMaterial | T.MeshBasicMaterial)[]; born: number }
+/** Sprites of fire and of dust in one explosion. Three explosions fit before the oldest gives way. */
+const [flames, dusts] = [7, 9]
 type Bit = {
   sprite: T.Sprite
   born: number
@@ -75,9 +77,16 @@ export class Grenades {
   private paint = new T.MeshLambertMaterial({ vertexColors: true })
   private flying = new Map<number, T.Mesh>()
   private clouds = new Map<number, Cloud>()
-  private bits: Bit[] = []
+  /** Clouds that have cleared, kept for the next ones. */
+  private spare: Cloud[] = []
   private texture = puff()
   private ball = new T.SphereGeometry(1, 24, 16)
+  // Made once and reused. A material that comes and goes would compile its shader again and stall a frame.
+  private fire = Array.from({ length: flames * 3 }, () => this.bit(true))
+  private dust = Array.from({ length: dusts * 3 }, () => this.bit(false))
+  private cursor = [0, 0]
+  /** One of everything, drawn too small to see to prepare the shaders before they are needed. */
+  samples = new T.Group()
   /** Closes the view of a camera inside a cloud. */
   veil = new T.Mesh(
     new T.SphereGeometry(0.12, 12, 8),
@@ -93,9 +102,39 @@ export class Grenades {
   constructor() {
     this.veil.renderOrder = 99
     this.veil.visible = false
-    this.root.add(this.veil)
+    this.root.add(this.veil, this.samples)
+    const cloud = this.cloud()
+    this.spare.push(cloud)
+    this.samples.add(
+      new T.Mesh(this.ball, cloud.paints[0]),
+      new T.Mesh(this.ball, this.veil.material),
+      // Sparks, blood and debris in render.ts are made of this.
+      new T.Mesh(this.ball, new T.MeshBasicMaterial()),
+      new T.Mesh(this.shells[0], this.paint),
+      ...[cloud.paints[1], this.fire[0].sprite.material, this.dust[0].sprite.material].map(
+        (m) => new T.Sprite(m as T.SpriteMaterial),
+      ),
+    )
+    for (const o of this.samples.children) o.frustumCulled = false
+    this.samples.scale.setScalar(1e-5)
+    this.samples.visible = false
   }
-  private cloud(born: number): Cloud {
+  private bit(glow: boolean): Bit {
+    const sprite = new T.Sprite(
+      new T.SpriteMaterial({
+        map: this.texture,
+        transparent: true,
+        depthWrite: false,
+        blending: glow ? T.AdditiveBlending : T.NormalBlending,
+        fog: !glow,
+      }),
+    )
+    sprite.renderOrder = glow ? 4 : 3
+    sprite.visible = false
+    this.root.add(sprite)
+    return { sprite, born: 0, life: 0, from: 0, to: 0, peak: 0, v: new T.Vector3() }
+  }
+  private cloud(): Cloud {
     const root = new T.Group()
     // The solid heart is what hides players. The puffs are drawn over it and soften its outline.
     const heart = new T.MeshBasicMaterial({ color: tint, transparent: true, depthWrite: false })
@@ -118,8 +157,7 @@ export class Grenades {
       s.renderOrder = 2
       root.add(s)
     }
-    this.root.add(root)
-    return { root, paints: [heart, ...paints], born }
+    return { root, paints: [heart, ...paints], born: 0 }
   }
   /** Places everything at a moment between two snapshots. */
   update(a: Snapshot, b: Snapshot, t: number, at: number, eye: T.Vector3, now: number, dt: number) {
@@ -138,24 +176,22 @@ export class Grenades {
     for (const [id, cloud] of this.clouds)
       if (!live.has(id)) {
         cloud.root.removeFromParent()
-        for (const m of cloud.paints) m.dispose()
+        this.spare.push(cloud)
         this.clouds.delete(id)
       }
     this.veil.visible = blind > 0
     this.veil.material.opacity = blind
     this.veil.position.copy(eye)
-    this.bits = this.bits.filter((bit) => {
+    // A closed view needs no smoke behind the veil, and filling the screen with it is slow.
+    for (const { root } of this.clouds.values()) root.visible = blind < 1
+    for (const bit of [...this.fire, ...this.dust]) {
       const u = (now - bit.born) / bit.life
-      if (u >= 1) {
-        bit.sprite.removeFromParent()
-        bit.sprite.material.dispose()
-        return false
-      }
+      bit.sprite.visible = u < 1 && blind < 1
+      if (!(u < 1)) continue
       bit.sprite.scale.setScalar(bit.from + (bit.to - bit.from) * (1 - (1 - u) ** 3))
       bit.sprite.material.opacity = bit.peak * (1 - u)
       bit.sprite.position.addScaledVector(bit.v, dt)
-      return true
-    })
+    }
   }
   private fly(n: Nade, old: Nade, t: number, eye: T.Vector3, dt: number) {
     let mesh = this.flying.get(n.id)
@@ -177,7 +213,11 @@ export class Grenades {
   /** Shapes a cloud and returns how much of the view it takes from the eye. */
   private billow(n: Nade, tick: number, at: number, eye: T.Vector3) {
     let cloud = this.clouds.get(n.id)
-    if (!cloud) this.clouds.set(n.id, (cloud = this.cloud(tick - n.age)))
+    if (!cloud) {
+      this.clouds.set(n.id, (cloud = this.spare.pop() ?? this.cloud()))
+      cloud.born = tick - n.age
+      this.root.add(cloud.root)
+    }
     const age = (at - cloud.born) / R.hz,
       { size, density } = cloudAt(age)
     const { root, paints } = cloud
@@ -187,35 +227,26 @@ export class Grenades {
     // A slow turn keeps the smoke alive.
     root.rotation.y = age * 0.06
     const d = Math.hypot(eye.x - root.position.x, (eye.y - root.position.y) / 0.85, eye.z - root.position.z)
-    return density * 0.99 * (1 - T.MathUtils.smoothstep(d / (radius * size), 0.84, 1.02))
+    return density * (1 - T.MathUtils.smoothstep(d / (radius * size), 0.84, 1.02))
   }
   /** Fire and dust. Without effects only the fire is left. */
   blast(p: Vec, now: number, fx: boolean) {
     const add = (
       color: number, glow: boolean, life: number, from: number, to: number, peak: number, spread: number, rise: number,
     ) => {
-      const sprite = new T.Sprite(
-        new T.SpriteMaterial({
-          map: this.texture,
-          color,
-          transparent: true,
-          depthWrite: false,
-          rotation: Math.random() * 6,
-          blending: glow ? T.AdditiveBlending : T.NormalBlending,
-          fog: !glow,
-        }),
-      )
+      const pool = glow ? this.fire : this.dust
+      const bit = pool[this.cursor[+glow]++ % pool.length],
+        { sprite } = bit
+      sprite.material.color.set(color)
+      sprite.material.rotation = Math.random() * 6
       const away = new T.Vector3(Math.random() - 0.5, Math.random() * 0.6, Math.random() - 0.5)
       sprite.position.fromArray(p).addScaledVector(away, spread)
       sprite.position.y += 0.35
-      sprite.renderOrder = glow ? 4 : 3
-      sprite.scale.setScalar(from)
-      this.root.add(sprite)
-      this.bits.push({ sprite, born: now, life, from, to, peak, v: away.multiplyScalar(spread).setY(rise) })
+      Object.assign(bit, { born: now, life, from, to, peak, v: away.multiplyScalar(spread).setY(rise) })
     }
     add(0xfff3c8, true, 150, 1.6, 5, 1, 0, 0)
-    for (let i = 0; i < 6; i++) add(i % 2 ? 0xff8a2a : 0xffb84d, true, 260 + i * 40, 0.7, 2.6, 0.9, 1.6, 1.2)
+    for (let i = 0; i < flames - 1; i++) add(i % 2 ? 0xff8a2a : 0xffb84d, true, 260 + i * 40, 0.7, 2.6, 0.9, 1.6, 1.2)
     if (fx)
-      for (let i = 0; i < 9; i++) add(i % 3 ? 0x7b6a55 : 0x3d3833, false, 900 + i * 90, 0.9, 3.8, 0.7, 2.6, 0.8)
+      for (let i = 0; i < dusts; i++) add(i % 3 ? 0x7b6a55 : 0x3d3833, false, 900 + i * 90, 0.9, 3.8, 0.7, 2.6, 0.8)
   }
 }

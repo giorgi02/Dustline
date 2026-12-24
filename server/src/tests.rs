@@ -996,3 +996,37 @@ fn grenades_leave_with_their_owner_and_the_round() {
     g.step();
     assert!(g.nades.is_empty());
 }
+#[test]
+fn an_explosion_under_a_low_ceiling_stays_below_it() {
+    let mut g = seats([0, 0, 0]);
+    place(&mut g, 0, [20., 0., 18.]);
+    place(&mut g, 1, [-22., 0., -7.2]);
+    place(&mut g, 2, [-22., 2.6, -5.5]);
+    // Rising against the underside of the crouch passage, at 1.36 m.
+    let aim = Input {
+        pitch: 1.4,
+        ..Default::default()
+    };
+    let mut n = Nade::throw(1, 0, false, [-22., 1.299, -5.7], &aim, true, [0.; 3]);
+    n.age = R.throw.fuse - 1;
+    g.nades.push(n);
+    settle(&mut g);
+    assert!(them(&g).hp < 60, "{}", them(&g).hp);
+    assert_eq!(g.players[2].as_ref().unwrap().hp, 100);
+}
+#[test]
+fn an_attack_keeps_its_button_when_two_commands_share_a_tick() {
+    for weapon in [2, 4] {
+        let mut g = setup();
+        place(&mut g, 0, [2., 0., 5.]);
+        drive(&mut g, 0, weapon, 30);
+        // The body waits a tick for a late command, which is repaid by running two at once.
+        g.step();
+        let p = g.players[0].as_mut().unwrap();
+        assert!(p.enqueue(cmd(p.last + 1, SLASH, weapon)));
+        assert!(p.enqueue(cmd(p.last + 1, 0, weapon)));
+        g.step();
+        let e = g.events.iter().find(|e| e.kind == 1).unwrap();
+        assert_eq!((e.weapon, e.info), (weapon, 4));
+    }
+}

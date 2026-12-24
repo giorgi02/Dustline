@@ -83,6 +83,8 @@ export class View {
   sun: T.DirectionalLight
   level = -1
   fx = true
+  /** Set until the next frame has prepared the shaders of the grenades. */
+  cold = true
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new T.WebGLRenderer({
       canvas,
@@ -117,6 +119,8 @@ export class View {
   }
   resize(fov: number, quality: string, res: number, fx: boolean) {
     this.fx = fx
+    // The shadow setting is part of every shader.
+    this.cold = true
     const r = this.renderer
     this.sun.castShadow = quality !== 'Off'
     const size = quality === 'High' ? 2048 : 1024
@@ -335,8 +339,12 @@ export class View {
         f.mesh.position.addScaledVector(f.v, dt)
       }
     }
+    const { samples } = this.grenades
+    samples.visible = this.cold
+    if (this.cold) samples.position.set(0, 0, -1).applyMatrix4(cam.matrixWorld)
     r.clear()
     r.render(this.scene, cam)
+    samples.visible = this.cold = false
     if (!hp) return
     const { root: g, magazine, slide, arm, hand, hold, load } = this.models[j]
     for (const m of this.models) m.root.visible = m.root === g
