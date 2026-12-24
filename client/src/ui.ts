@@ -50,6 +50,7 @@ for (const [name, key] of Object.entries({
   Crouch: 'Ctrl or C',
   Reload: 'R',
   'Rifle / Pistol / Knife': '1 / 2 / 3',
+  'Last weapon': 'Q',
   'Cycle weapon': 'Wheel',
   Scoreboard: 'Tab',
   'Game menu': 'Esc',

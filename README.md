@@ -20,6 +20,7 @@ To move the game to another Windows x64 host, copy the release folder. No intern
 | Knife stab, knife slash | Left mouse button, right mouse button |
 | Reload | R |
 | AR-30, K-12, Talon | 1, 2, 3 or wheel |
+| Last weapon held | Q |
 | Standings, game menu | Hold Tab, Esc |
 
 Fire short rifle bursts or crouch for accuracy. The pistol fires once per click, and a click during its cooldown fires as soon as the pistol is ready. The knife moves fastest. Its stab is quicker, reaches further and does 55 damage. Two hits kill unless both are slashes. A click during its cooldown or while drawing it lands as soon as the knife is ready. Its slash does 45 but also hits an opponent beside the crosshair. Walking is silent with every weapon. Either Ctrl key crouches. Use C when moving forward because browsers reserve Ctrl+W to close the tab. The game asks for confirmation before closing or reloading a match in progress. The Esc menu releases the pointer and clears held inputs while play continues. Settings include sensitivity, vertical field of view, audio, shadow quality, render scale, effects, crosshair color and size, FPS and network telemetry. Preferences are local to the browser origin.

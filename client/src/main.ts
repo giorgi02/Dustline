@@ -44,6 +44,8 @@ let body: Body,
   pulses = 0,
   tab = false,
   requested = 0,
+  // The weapon held before this one, which Q returns to.
+  previous = 1,
   yaw = 0,
   pitch = 0
 let lastTick = 0,
@@ -250,6 +252,11 @@ function key(e: KeyboardEvent) {
     e.preventDefault()
     if (pressed) requested = Number(e.code.slice(-1)) - 1
   }
+  if (e.code === 'KeyQ') {
+    e.preventDefault()
+    // A choice still waiting for a cooldown is taken back, as if it had already been drawn.
+    if (pressed && !e.repeat && state) requested = requested === gun.slot ? previous : gun.slot
+  }
 }
 window.addEventListener('keydown', key)
 window.addEventListener('keyup', key)
@@ -306,7 +313,9 @@ function fixed() {
   const cmd = { seq: ++seq >>> 0, flags: flags | pulses, yaw, pitch, weapon: requested }
   send(input(cmd))
   pending.push(cmd)
+  const held = gun.slot
   const action = predict(body, gun, cmd)
+  if (action === 3) previous = held
   pulses = keep(pulses, action, gun, requested)
   if (action) {
     const slash = action === 1 && slashes(gun.slot, cmd.flags)
@@ -345,6 +354,7 @@ function reconcile(s: Snapshot) {
     yaw = me.yaw
     pitch = me.pitch
     requested = me.slot
+    previous = me.slot ? 0 : 1
     pulses = 0
     view!.lastFire = view!.strike.time = -1000
     at = s.tick - 4
