@@ -1,6 +1,6 @@
 import type { Snapshot, Shot, Gun, Fall } from './protocol.ts'
 import { R, maps } from './physics.ts'
-import { sides } from './teams.ts'
+import { characterOf, sides, weaponName } from './teams.ts'
 export const $ = (id: string) => document.getElementById(id)!
 const icons: Record<string, string> = {
   user: '<circle cx="12" cy="7" r="4"/><path d="M4 21v-2a6 6 0 016-6h4a6 6 0 016 6v2"/>',
@@ -151,11 +151,11 @@ function markup(id: string, html: string) {
   }
 }
 /** Tells an eliminated player who did it, with what and from how far. */
-function recap(s: Snapshot, { by, weapon, head, metres }: Fall, id: number) {
-  const name = R.weapons[weapon].name
+function recap(s: Snapshot, { by, figure, weapon, head, metres }: Fall, id: number) {
+  const killer = s.scores.find((p) => p.id === by),
+    name = weaponName(characterOf(killer?.team || 0, figure), weapon)
   if (by === id) return 'By your own ' + name
-  const killer = s.scores.find((p) => p.id === by)?.name || 'Player'
-  return 'By ' + killer + '  ·  ' + name + (head ? ' headshot' : '') + '  ·  ' + metres + ' m'
+  return 'By ' + (killer?.name || 'Player') + '  ·  ' + name + (head ? ' headshot' : '') + '  ·  ' + metres + ' m'
 }
 export function hud(s: Snapshot, id: number, g: Gun, tab: boolean) {
   const me = s.players[id]!,
@@ -175,7 +175,7 @@ export function hud(s: Snapshot, id: number, g: Gun, tab: boolean) {
   $('hud').style.setProperty('--team', sides[team].color)
   text('stats', (team ? sides[team].name + '   ·   ' : '') + 'K ' + (score?.kills || 0) + '   /   D ' + (score?.deaths || 0))
   const j = g.slot
-  markup('ammo','<small>' + R.weapons[j].name + '</small> ' +
+  markup('ammo','<small>' + weaponName(characterOf(team, me.figure), j) + '</small> ' +
     (j >= 2 ? '' : g.ammo[j] + ' <small>/ ' + g.reserve[j] + '</small>'))
   // A thrown grenade is struck off until the next life.
   markup(
@@ -305,10 +305,13 @@ export function feedback(e: Shot, s: Snapshot, id: number, yaw: number) {
       if (player?.team) el.style.color = sides[player.team].color
       return el
     }
+    // The killer may be out of sight, so the effect itself tells which fighter it was.
+    const team = s.scores.find((p) => p.id === e.actor)?.team || 0,
+      weapon = weaponName(characterOf(team, (e.info >> 5) & 1), e.weapon)
     const row = document.createElement('div')
     row.append(
       name(e.actor),
-      '  ›  ' + R.weapons[e.weapon].name + (e.info & 1 ? ' ✧' : '') + '  ›  ',
+      '  ›  ' + weapon + (e.info & 1 ? ' ✧' : '') + '  ›  ',
       name(e.victim),
     )
     if (e.actor === id) row.className = 'own'

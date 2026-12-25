@@ -74,6 +74,9 @@ await run(async () => {
       await sleep(1500)
       await a.screenshot({ path: out + 'team-game-' + i + '.png' })
     }
+    // Each side carries its own weapons.
+    assert.match(await a.textContent('#ammo'), /^M4/)
+    assert.match(await b.textContent('#ammo'), /^AR-30/)
     await b.screenshot({ path: out + 'team-game-narrow.png' })
     await a.keyboard.down('Tab')
     await sleep(300)

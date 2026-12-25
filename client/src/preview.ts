@@ -36,6 +36,7 @@ export function setupPreview() {
     who = i
     text('operator-code', characters[i].code)
     text('operator-name', characters[i].name)
+    dialog.querySelectorAll('.kit button').forEach((b, k) => (b.textContent = characters[i].weapons[k]))
     players?.forEach((p, k) => (p.root.visible = k === i))
   }
   choices('.who', choose)

@@ -13,7 +13,7 @@ const TRIM: u8 = 16;
 /// Taps that survive when their command is retired: jump, fire, reload and slash.
 const TAPS: u16 = 16 | FIRE | RELOAD | SLASH;
 /// Marks an effect that met a player who cannot be hurt yet.
-pub const BLOCKED: u8 = 32;
+pub const BLOCKED: u8 = 64;
 /// Spawn score of a team's own half. Nearby opponents outweigh it during a round, never at its start.
 const HOME: f32 = 8.;
 const OPENING: f32 = 1000.;
@@ -139,6 +139,8 @@ impl Guns {
 #[derive(Clone, Copy)]
 pub struct Fall {
     pub by: u8,
+    /// The fighter drawn for that player's life, which names the weapon.
+    pub figure: u8,
     pub weapon: u8,
     pub head: bool,
     /// Whole metres between the two players, at least one.
@@ -766,7 +768,8 @@ impl Game {
     }
     /// Takes health from an opponent. Returns true if that eliminates them.
     fn wound(&mut self, id: usize, victim: usize, damage: f32, weapon: u8, head: bool) -> bool {
-        let from = self.players[id].as_ref().unwrap().body.p;
+        let killer = self.players[id].as_ref().unwrap();
+        let (from, figure) = (killer.body.p, killer.figure);
         let q = self.players[victim].as_mut().unwrap();
         q.hp = q.hp.saturating_sub(damage.round() as u8);
         q.hurt = self.tick;
@@ -776,6 +779,7 @@ impl Game {
         q.wake = self.tick.wrapping_add(RESPAWN);
         q.fall = Some(Fall {
             by: id as u8,
+            figure,
             weapon,
             head,
             metres: length(sub(q.body.p, from)).round().max(1.) as u8,

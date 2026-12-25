@@ -4,6 +4,7 @@ import WebSocket from 'ws'
 import { once } from 'node:events'
 import { Decoder, join, input, scale, vote } from '../src/protocol.ts'
 import { step, speed, predict, keep, clear, setMap, maps, R } from '../src/physics.ts'
+import { characterOf, weaponName } from '../src/teams.ts'
 import { sample, slash, stab, strikePose } from '../src/melee.ts'
 import { gripOf, palm, progress, reloadPose, reloads, slideAt } from '../src/reload.ts'
 import { Sound } from '../src/audio.ts'
@@ -184,12 +185,12 @@ test('the recap of an elimination and the votes in a state packet', () => {
   const packet = new Uint8Array(60 + 3 + 4 + 2)
   packet[0] = 131
   packet[54] = 90
-  packet.set([6, 128 + 1, 23], 60)
+  packet.set([6, 128 + 64 + 1, 23], 60)
   // Only the results carry the votes.
   packet[1] = 1
   packet.set([0, 255, 3, 2], 63)
   const { fall, ballot } = new Decoder().read(packet.buffer)
-  assert.deepEqual(fall, { by: 6, weapon: 1, head: true, metres: 23 })
+  assert.deepEqual(fall, { by: 6, figure: 1, weapon: 1, head: true, metres: 23 })
   assert.deepEqual(ballot, { next: 0, own: 255, votes: [3, 2] })
   const alive = new Decoder().read(new Uint8Array([131, ...new Array(61).fill(0)]).buffer)
   assert.equal(alive.fall ?? alive.ballot, undefined)
@@ -243,6 +244,12 @@ test('knife animations start and end at rest, stay continuous and fit their cool
       a.forEach((v, i) => assert(Math.abs(v - b[i]) < (i < 3 ? 0.015 : 0.06), t + ' ' + i))
     }
   }
+})
+test('each fighter names weapons of their own and shares the grenades', () => {
+  const names = (character) => R.weapons.map((_, slot) => weaponName(character, slot))
+  assert.deepEqual(names(characterOf(1, 1)), ['M4', 'M9', 'Bayonet', 'Frag', 'Smoke'])
+  assert.deepEqual(names(characterOf(2, 0)), ['AR-30', 'K-12', 'Talon', 'Frag', 'Smoke'])
+  assert.deepEqual([0, 1].map((figure) => characterOf(0, figure)), [0, 1])
 })
 test('reload animations start and end at rest, stay continuous and keep the magazine in the hand', () => {
   for (const [slot, plan] of reloads.entries()) {

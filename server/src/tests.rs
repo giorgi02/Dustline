@@ -1188,10 +1188,11 @@ fn the_eliminated_learn_who_did_it() {
         (b[54], [b[60], b[61], b[62]])
     };
     assert_eq!(told(&g).0, 0);
-    // At the head.
+    // At the head, by the second fighter.
+    g.players[0].as_mut().unwrap().figure = 1;
     drive(&mut g, FIRE, 0, 1);
     assert_eq!(them(&g).hp, 0);
-    assert_eq!(told(&g), (128, [0, 128, 4]));
+    assert_eq!(told(&g), (128, [0, 128 | 64, 4]));
     for _ in 0..RESPAWN {
         g.step()
     }
@@ -1457,7 +1458,12 @@ fn effects_do_not_give_away_who_is_out_of_sight() {
         start: [-11.3, 1.6, -18.],
         end: [-13.7, 1.3, -18.],
     };
-    assert_eq!(told(&mut g, kill).unwrap().info, 2 | 8 | 16);
+    for figure in [0, 1] {
+        g.players[1].as_mut().unwrap().figure = figure;
+        assert_eq!(told(&mut g, kill).unwrap().info, 2 | 8 | 16 | figure << 5);
+    }
+    // Only an elimination tells which fighter is behind it.
+    assert_eq!(told(&mut g, Event { kind: 1, weapon: 0, info: 0, ..kill }).unwrap().info & 32, 0);
 }
 #[test]
 fn smoke_hides_players_on_the_server_too() {

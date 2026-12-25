@@ -66,6 +66,9 @@ export type Character = {
   /** Where each gun's magazine sits in the left hand that holds it. */
   carries: T.Matrix4[]
   stances: Pose[]
+  /** How far the character's rifle has its handguard, then its magazine, from where the poses expect them. */
+  rest: T.Vector3
+  shift: T.Vector3
 }
 type Triple = [number, number, number]
 /** Where the knife and the free hand are at rest and in the strikes, in the order of melee.ts. */
@@ -108,7 +111,7 @@ function fist(rig: T.Object3D) {
  * then the reaches of the left hand in the reloads.
  */
 function pose(
-  { source, grips, mounts, carries }: Character,
+  { source, grips, mounts, carries, rest, shift }: Character,
   slot: number,
   knife = knifePoses[0],
   reach?: Triple,
@@ -147,6 +150,7 @@ function pose(
           ? [new V(...reach), new V(...reach)]
           : [new V(-0.012, 1.313, -0.389), new V(-0.037, 1.305, -0.365), new V(...knife.guard)]
     )[slot]
+    if (s < 0 && slot === 0 && !reach) target.add(rest)
     // The bind pose has horizontal arms with the palms facing down.
     const roll = s < 0 && slot === 0 ? 2.24 : -s * 1.47
     const turn = new Q()
@@ -182,6 +186,7 @@ function pose(
     if (s < 0 && reach && reach === reaches[slot][0]) {
       const middle = curled(rig, 'LeftHandIndex').add(curled(rig, 'LeftHandPinky')).multiplyScalar(0.5)
       target.add(mount).add(new V(...holds[slot])).sub(middle)
+      if (slot === 0) target.add(shift)
       bend()
       carries.push(
         wrist.matrixWorld.clone().invert().multiply(new T.Matrix4().compose(mount, angle, new V(1, 1, 1))),
@@ -213,7 +218,7 @@ function stance({ source, stances }: Character, crouch: boolean) {
   stances.push(pose)
 }
 
-export async function loadCharacter(url: string): Promise<Character> {
+export async function loadCharacter(url: string, rest: T.Vector3, shift: T.Vector3): Promise<Character> {
   const asset = await new GLTFLoader().loadAsync(url)
   const source = asset.scene
   const body = source.getObjectByProperty('isSkinnedMesh', true) as T.SkinnedMesh
@@ -238,7 +243,7 @@ export async function loadCharacter(url: string): Promise<Character> {
     if (tracks.length < 6) throw new Error('Incomplete clip ' + name + ' in ' + url)
     return new T.AnimationClip(name, clip.duration, tracks)
   })
-  const character: Character = { source, clips, scale, grips: [], mounts: [], carries: [], stances: [] }
+  const character: Character = { source, clips, scale, grips: [], mounts: [], carries: [], stances: [], rest, shift }
   for (let slot = 0; slot < 3; slot++) pose(character, slot)
   for (const strike of knifePoses.slice(1)) pose(character, 2, strike)
   for (const [slot, list] of reaches.entries()) for (const reach of list) pose(character, slot, undefined, reach)

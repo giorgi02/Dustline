@@ -35,7 +35,7 @@ export type Shot = {
   victim: number
   /**
    * Bits 3 and 4 mark a start and an end that are only roughly known, near a player out of sight.
-   * Bit 5 marks a hit that a shield stopped. It names no victim.
+   * Bit 5 is the fighter behind an elimination. Bit 6 marks a hit that a shield stopped. It names no victim.
    */
   info: number
   start: Vec
@@ -64,7 +64,7 @@ export type Nade = {
 /** What an eliminated player left behind: grenades of each kind and whether there are any rounds. */
 export type Loot = { id: number; frag: number; smoke: number; ammo: boolean; p: Vec }
 /** How the recipient was eliminated, and from how many metres. */
-export type Fall = { by: number; weapon: number; head: boolean; metres: number }
+export type Fall = { by: number; figure: number; weapon: number; head: boolean; metres: number }
 /** Side 0 joins the free-for-all room, 1 and 2 join a team in the other room. */
 export function join(name: string, side = 0) {
   return new Uint8Array([1, side, ...new TextEncoder().encode(name)])
@@ -136,7 +136,7 @@ export class Decoder {
       const by = byte(),
         what = byte(),
         metres = byte()
-      if (by !== 255) fall = { by, weapon: what & 127, head: what > 127, metres }
+      if (by !== 255) fall = { by, figure: (what >> 6) & 1, weapon: what & 63, head: what > 127, metres }
     }
     // The map that is ahead for the next round, the recipient's own vote or 255, and the votes for each map.
     const ballot = flags & 1 ? { next: byte(), own: byte(), votes: maps.map(byte) } : undefined

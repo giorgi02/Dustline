@@ -1,7 +1,10 @@
 import * as T from 'three'
 
-/** The muzzles of the rifle and the pistol, relative to the gun. */
-export const muzzles = [new T.Vector3(0, 0, -0.715), new T.Vector3(0, 0.023, -0.275)]
+/** The muzzles of each character's rifle and pistol, relative to the gun. */
+export const muzzles = [
+  [new T.Vector3(0, 0.026, -0.64), new T.Vector3(0, 0.022, -0.275)],
+  [new T.Vector3(0, 0, -0.715), new T.Vector3(0, 0.023, -0.275)],
+]
 
 const speed = 170,
   length = 7,

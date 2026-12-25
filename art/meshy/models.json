@@ -64,5 +64,38 @@
     "reported_texture": null,
     "topology": "triangle",
     "textured": true
+  },
+  {
+    "code": "A6",
+    "slot": "AR30",
+    "task_id": "01a2a9fc-3509-7158-a716-771c41c629fe",
+    "requested_geometry": "meshy-t2.5",
+    "requested_texture": "meshy-n1",
+    "reported_geometry": null,
+    "reported_texture": null,
+    "topology": "triangle",
+    "textured": true
+  },
+  {
+    "code": "P6",
+    "slot": "K12",
+    "task_id": "01a2a9fc-3512-7196-a8b5-beaa0696b186",
+    "requested_geometry": "meshy-t2.5",
+    "requested_texture": "meshy-n1",
+    "reported_geometry": null,
+    "reported_texture": null,
+    "topology": "triangle",
+    "textured": true
+  },
+  {
+    "code": "K6",
+    "slot": "Talon",
+    "task_id": "01a2a9fc-3511-7667-bb96-7259c8b9b0be",
+    "requested_geometry": "meshy-t2.5",
+    "requested_texture": "meshy-n1",
+    "reported_geometry": null,
+    "reported_texture": null,
+    "topology": "triangle",
+    "textured": true
   }
 ]

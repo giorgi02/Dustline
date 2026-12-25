@@ -246,7 +246,7 @@ impl Encoder {
         b.extend(me.guns.recoil.to_le_bytes());
         if me.respawn > 0 {
             b.extend(me.fall.map_or([NONE, 0, 0], |l| {
-                [l.by, l.weapon | (l.head as u8) << 7, l.metres]
+                [l.by, l.weapon | l.figure << 6 | (l.head as u8) << 7, l.metres]
             }))
         }
         if f.results {
