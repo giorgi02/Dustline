@@ -5,3 +5,4 @@ release/
 *.log
 .test/
 __pycache__/
+.vs/
