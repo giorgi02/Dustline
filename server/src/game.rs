@@ -12,6 +12,8 @@ pub const RESPAWN: u32 = 2 * 64;
 const TRIM: u8 = 16;
 /// Taps that survive when their command is retired: jump, fire, reload and slash.
 const TAPS: u16 = 16 | FIRE | RELOAD | SLASH;
+/// Marks an effect that met a player who cannot be hurt yet.
+pub const BLOCKED: u8 = 32;
 /// Spawn score of a team's own half. Nearby opponents outweigh it during a round, never at its start.
 const HOME: f32 = 8.;
 const OPENING: f32 = 1000.;
@@ -133,6 +135,15 @@ impl Guns {
         0
     }
 }
+/// How a player was eliminated, as told to them until they respawn.
+#[derive(Clone, Copy)]
+pub struct Fall {
+    pub by: u8,
+    pub weapon: u8,
+    pub head: bool,
+    /// Whole metres between the two players, at least one.
+    pub metres: u8,
+}
 /// A knife attack under way. It ends at the first opponent it touches.
 #[derive(Clone, Copy)]
 struct Strike {
@@ -152,6 +163,11 @@ pub struct Player {
     /// The tick of the last wound.
     pub hurt: u32,
     pub wake: u32,
+    pub fall: Option<Fall>,
+    /// Ticks left for which nothing hurts this player.
+    pub shield: u32,
+    /// The map this player wants next, an index into MAPS. Only set during the results.
+    pub vote: Option<usize>,
     pub input: Input,
     pub life: u16,
     /// The fighter drawn for this life in a free-for-all. Always 0 in a team, which has its own.
@@ -217,7 +233,7 @@ pub struct Game {
     pub events: Vec<Event>,
     /// Eliminations per team this round. Kept apart from players, who may leave.
     pub score: [u16; 2],
-    /// Index into MAPS. The next map loads when a new round starts.
+    /// Index into MAPS. The map chosen by `next` loads when a new round starts.
     pub map: usize,
     pub nades: Vec<Nade>,
     pub loot: Vec<Loot>,
@@ -325,6 +341,26 @@ impl Game {
             self.loot.clear()
         }
     }
+    /// Takes or replaces a player's vote for the next map. Votes only count during the results.
+    pub fn vote(&mut self, id: usize, map: usize) {
+        if let (Some(_), Some(p)) = (&self.results, &mut self.players[id]) {
+            p.vote = Some(map)
+        }
+    }
+    pub fn votes(&self) -> [u8; MAPS_LEN] {
+        let mut votes = [0; MAPS_LEN];
+        for map in self.players.iter().flatten().filter_map(|p| p.vote) {
+            votes[map] += 1
+        }
+        votes
+    }
+    /// The map with the most votes. The rotation decides between equals, so without votes it goes on.
+    pub fn next(&self) -> usize {
+        let votes = self.votes();
+        let rotation = (1..=MAPS_LEN).map(|i| (self.map + i) % MAPS_LEN);
+        // The last of several maxima is taken, so the first in the rotation has to come last.
+        rotation.rev().max_by_key(|&map| votes[map]).unwrap()
+    }
     fn spawn(&mut self, id: usize, home: f32) {
         let mut best = f32::NEG_INFINITY;
         let mut pos = None;
@@ -370,6 +406,8 @@ impl Game {
         p.figure = (p.stats.team == 0 && random(&mut self.seed) > 0.) as u8;
         p.hp = 100;
         p.wake = 0;
+        p.fall = None;
+        p.shield = R.shield;
         p.guns = Guns::fresh();
         p.body = Body {
             p: pos,
@@ -403,12 +441,13 @@ impl Game {
         self.remaining -= 1;
         if self.remaining == 0 {
             if self.results.is_some() {
+                self.map = self.next();
                 self.results = None;
                 self.score = [0; 2];
                 self.remaining = ROUND;
-                self.map = (self.map + 1) % MAPS.len();
                 for p in self.players.iter_mut().flatten() {
                     p.hp = 0;
+                    p.vote = None;
                     p.stats.kills = 0;
                     p.stats.deaths = 0
                 }
@@ -461,6 +500,7 @@ impl Game {
                 }
                 continue;
             }
+            p.shield = p.shield.saturating_sub(1);
             let calm = self.tick.wrapping_sub(p.hurt);
             if p.hp < 100 && calm >= R.heal.wait && (calm - R.heal.wait).is_multiple_of(R.heal.every) {
                 p.hp += 1
@@ -583,6 +623,10 @@ impl Game {
             if p.strike.is_some() {
                 cuts |= 1 << id
             }
+            if action == 1 {
+                // Whoever attacks can be hurt again, already in this tick.
+                p.shield = 0
+            }
             if let Some((left, smoke, lob)) = p.toss {
                 p.toss = (left > 1).then(|| (left - 1, smoke, lob));
                 if left == 1 {
@@ -690,7 +734,7 @@ impl Game {
         for j in 0..N {
             let Some(q) = &self.players[j] else { continue };
             let thrower = &self.players[id].as_ref().unwrap().stats;
-            if q.hp == 0 || (j != id && q.stats.allied(thrower)) {
+            if q.hp == 0 || q.shield > 0 || (j != id && q.stats.allied(thrower)) {
                 continue;
             }
             let ([x, y, z], h) = (q.body.p, height(q.body.duck));
@@ -705,7 +749,7 @@ impl Game {
             if damage < 1. {
                 continue;
             }
-            let info = (self.wound(id, j, damage) as u8) << 1;
+            let info = (self.wound(id, j, damage, 3, false) as u8) << 1;
             self.events.push(Event {
                 kind: 9,
                 actor: id as u8,
@@ -717,8 +761,12 @@ impl Game {
             })
         }
     }
+    fn shielded(&self, id: usize) -> bool {
+        self.players[id].as_ref().is_some_and(|p| p.shield > 0)
+    }
     /// Takes health from an opponent. Returns true if that eliminates them.
-    fn wound(&mut self, id: usize, victim: usize, damage: f32) -> bool {
+    fn wound(&mut self, id: usize, victim: usize, damage: f32, weapon: u8, head: bool) -> bool {
+        let from = self.players[id].as_ref().unwrap().body.p;
         let q = self.players[victim].as_mut().unwrap();
         q.hp = q.hp.saturating_sub(damage.round() as u8);
         q.hurt = self.tick;
@@ -726,6 +774,12 @@ impl Game {
             return false;
         }
         q.wake = self.tick.wrapping_add(RESPAWN);
+        q.fall = Some(Fall {
+            by: id as u8,
+            weapon,
+            head,
+            metres: length(sub(q.body.p, from)).round().max(1.) as u8,
+        });
         q.stats.deaths += 1;
         self.shed(victim);
         if victim == id {
@@ -783,7 +837,11 @@ impl Game {
         if let Some((_, point, victim)) = hit {
             contact.victim = victim as u8;
             contact.end = point;
-            contact.info |= (self.wound(id, victim, damage) as u8) << 1;
+            contact.info |= if self.shielded(victim) {
+                BLOCKED
+            } else {
+                (self.wound(id, victim, damage, 2, false) as u8) << 1
+            };
             self.events.push(contact);
             next = None
         } else if wall <= reach && !strike.scraped {
@@ -832,9 +890,11 @@ impl Game {
             }
         }
         let mut info = head as u8;
-        if victim != NONE {
+        if victim != NONE && self.shielded(victim as usize) {
+            info = BLOCKED
+        } else if victim != NONE {
             let damage = w.damage * if head { R.headshot } else { 1. };
-            info |= (self.wound(id, victim as usize, damage) as u8) << 1
+            info |= (self.wound(id, victim as usize, damage, slot, head) as u8) << 1
         }
         self.events.push(Event {
             kind: 1,

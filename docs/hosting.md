@@ -19,7 +19,7 @@ Use the host adapter's IPv4 address instead of 0.0.0.0 to restrict listening to 
 
 One server runs both rooms at once, each with 16 seats, its own clock and its own map rotation. No setting is needed.
 
-Rounds alternate between Sirocco and the larger Khamsin. The server starts on Sirocco. Set `$env:DUST_MAP = "Khamsin"` before launch to start both rooms on the other map.
+Rounds alternate between Sirocco and the larger Khamsin unless the players vote otherwise during the results. The server starts on Sirocco. Set `$env:DUST_MAP = "Khamsin"` before launch to start both rooms on the other map.
 
 ## If a second computer cannot connect
 

@@ -1,4 +1,4 @@
-import type { Snapshot, Shot, Gun } from './protocol.ts'
+import type { Snapshot, Shot, Gun, Fall } from './protocol.ts'
 import { R, maps } from './physics.ts'
 import { sides } from './teams.ts'
 export const $ = (id: string) => document.getElementById(id)!
@@ -54,6 +54,7 @@ for (const [name, key] of Object.entries({
   'Grenade / Smoke': '4 / 5',
   'Throw far / Lob': 'Release LMB / RMB',
   'Cycle weapon': 'Wheel',
+  'Vote for a map': '1 / 2 in the results',
   Scoreboard: 'Tab',
   'Game menu': 'Esc',
 })) {
@@ -149,6 +150,13 @@ function markup(id: string, html: string) {
     el.innerHTML = html
   }
 }
+/** Tells an eliminated player who did it, with what and from how far. */
+function recap(s: Snapshot, { by, weapon, head, metres }: Fall, id: number) {
+  const name = R.weapons[weapon].name
+  if (by === id) return 'By your own ' + name
+  const killer = s.scores.find((p) => p.id === by)?.name || 'Player'
+  return 'By ' + killer + '  ·  ' + name + (head ? ' headshot' : '') + '  ·  ' + metres + ' m'
+}
 export function hud(s: Snapshot, id: number, g: Gun, tab: boolean) {
   const me = s.players[id]!,
     // The frozen results may list a player who left this seat to a newcomer, who has life 0.
@@ -181,11 +189,18 @@ export function hud(s: Snapshot, id: number, g: Gun, tab: boolean) {
       ? ''
       : g.reload
         ? 'Reloading'
-        : j < 2 && !g.ammo[j] && !g.reserve[j] ? 'Empty · Switch weapon' : '',
+        : j < 2 && !g.ammo[j] && !g.reserve[j]
+          ? 'Empty · Switch weapon'
+          : me.shielded
+            ? 'Protected until you attack'
+            : '',
   )
   $('dead').hidden = !!me.hp || s.results
   $('cross').hidden = !me.hp || s.results
-  if (!me.hp) text('respawn', 'Respawning in ' + (s.respawn / 64).toFixed(1) + 's')
+  if (!me.hp) {
+    text('respawn', 'Respawning in ' + (s.respawn / 64).toFixed(1) + 's')
+    text('recap', s.fall ? recap(s, s.fall, id) : '')
+  }
   $('board').hidden = !s.results && !tab
   if ($('board').hidden) return
   const winners = s.scores.filter((row) => row.rank === 1),
@@ -204,10 +219,16 @@ export function hud(s: Snapshot, id: number, g: Gun, tab: boolean) {
   )
   text('rules', team ? 'TEAM DEATHMATCH' : 'FREE-FOR-ALL')
   text('place', maps[s.map].name.toUpperCase())
-  text(
-    'next',
-    s.results ? 'Next match on ' + maps[(s.map + 1) % maps.length].name + ' in ' + sec + 's' : '',
-  )
+  text('next', s.ballot ? 'Next match on ' + maps[s.ballot.next].name + ' in ' + sec + 's' : '')
+  $('vote').hidden = !s.ballot
+  if (s.ballot) {
+    const { own, votes } = s.ballot
+    markup(
+      'vote',
+      '<small>Vote for the next map</small>' +
+        maps.map((m, i) => '<span' + (i === own ? ' class="own"' : '') + '><kbd>' + (i + 1) + '</kbd>' + m.name + ' <strong>' + votes[i] + '</strong></span>').join(''),
+    )
+  }
   if (renderedScores === s.scores) return
   renderedScores = s.scores
   const tbody = document.querySelector('tbody')!

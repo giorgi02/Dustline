@@ -696,8 +696,32 @@ small,
   border-bottom: 3px solid var(--gold);
 }
 #respawn,
-#next {
+#next,
+#vote,
+#recap {
   margin-top: 16px;
+}
+#recap {
+  overflow-wrap: anywhere;
+}
+#vote {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 22px;
+}
+#vote small {
+  flex-basis: 100%;
+}
+#vote kbd {
+  margin-right: 8px;
+}
+#vote strong {
+  margin-left: 4px;
+}
+#vote .own,
+#vote strong {
+  color: var(--gold);
 }
 #board article {
   width: min(760px, 96vw);

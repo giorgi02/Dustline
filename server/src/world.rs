@@ -21,6 +21,8 @@ pub struct Rules {
     pub maxSpeed: f32,
     pub switch: u8,
     pub headshot: f32,
+    /// Ticks for which a player cannot be hurt after a spawn, unless they attack.
+    pub shield: u32,
     pub weapons: [Weapon; SLOTS],
     pub slash: Slash,
     pub blade: Blade,
@@ -98,8 +100,9 @@ pub struct Map {
 }
 pub static R: LazyLock<Rules> =
     LazyLock::new(|| serde_json::from_str(include_str!("../../shared/rules.json")).unwrap());
-/// Rounds rotate through these in order.
-pub static MAPS: LazyLock<[Map; 2]> = LazyLock::new(|| {
+pub const MAPS_LEN: usize = 2;
+/// Rounds rotate through these in order, unless the players vote for another.
+pub static MAPS: LazyLock<[Map; MAPS_LEN]> = LazyLock::new(|| {
     [
         include_str!("../../shared/sirocco.json"),
         include_str!("../../shared/khamsin.json"),

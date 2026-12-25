@@ -3,6 +3,7 @@ import {
   Decoder,
   join,
   input,
+  vote,
   scale,
   type Input,
   type Body,
@@ -254,7 +255,10 @@ function key(e: KeyboardEvent) {
   if (/^Digit[1-5]$/.test(e.code)) {
     e.preventDefault()
     const slot = Number(e.code.slice(-1)) - 1
-    if (pressed && state && usable(gun, slot)) requested = slot
+    if (state?.results) {
+      // Between rounds the number keys choose the next map.
+      if (pressed && !e.repeat && slot < maps.length) send(vote(slot).buffer)
+    } else if (pressed && state && usable(gun, slot)) requested = slot
   }
   if (e.code === 'KeyQ') {
     e.preventDefault()
@@ -356,8 +360,8 @@ function reconcile(s: Snapshot) {
     setMap(s.map)
     view!.map(s.map)
   }
-  // Build the next map behind the standings, where the pause goes unseen.
-  if (s.results && !state?.results) view!.prepare((s.map + 1) % maps.length)
+  // Build the next map behind the standings, where the pause goes unseen. Votes can change which one it is.
+  if (s.ballot && s.ballot.next !== state?.ballot?.next) view!.prepare(s.ballot.next)
   const reset = life !== me.life || s.results !== state?.results
   const old = body?.p
   if (reset) {

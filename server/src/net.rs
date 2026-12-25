@@ -172,6 +172,8 @@ async fn session(mut ws: WebSocket, host: Host) -> Option<()> {
                     last = Instant::now();
                     let ms = sent.elapsed().as_millis().min(999) as u16;
                     r.game.lock().unwrap().players[id].as_mut()?.stats.ping = ms;
+                } else if let Some(map) = vote(&b) {
+                    r.game.lock().unwrap().vote(id, map)
                 } else {
                     let cmd = input(&b)?;
                     if !r.game.lock().unwrap().players[id].as_mut()?.enqueue(cmd) { break }

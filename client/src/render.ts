@@ -15,6 +15,7 @@ type Soldier = ReturnType<typeof soldier>
 /** The elbow of the knife arm below the right edge of the view, and the axis of the forearm mesh. */
 const elbow = new T.Vector3(0.3, -0.42, 0.05),
   forearm = new T.Vector3(0, 0, 1)
+const shell = new T.SphereGeometry(1, 24, 16)
 /** A chevron over teammates. It ignores depth, so it also shows through walls. */
 function marker() {
   const canvas = document.createElement('canvas')
@@ -52,6 +53,9 @@ export class View {
   people = Array.from({ length: seats }, (): (Soldier | undefined)[] => characters.map(() => undefined))
   badge = marker()
   marks = Array.from({ length: seats }, () => new T.Sprite(this.badge))
+  /** A glow around players who cannot be hurt yet. */
+  glow = new T.MeshBasicMaterial({ color: 0x7fdcff, transparent: true, depthWrite: false })
+  shields = Array.from({ length: seats }, () => new T.Mesh(shell, this.glow))
   frustum = new T.Frustum()
   viewProjection = new T.Matrix4()
   reach = new T.Vector3()
@@ -114,7 +118,8 @@ export class View {
       mark.renderOrder = 10
       mark.visible = false
     }
-    this.scene.add(...this.effects.map((p) => p.mesh), ...this.marks, this.grenades.root, this.tracers.root, this.piles.root)
+    for (const shield of this.shields) shield.visible = false
+    this.scene.add(...this.effects.map((p) => p.mesh), ...this.marks, ...this.shields, this.grenades.root, this.tracers.root, this.piles.root)
   }
   /** Shows the map a state packet names. The static shadows are drawn again for it. */
   map(index: number) {
@@ -266,10 +271,11 @@ export class View {
     this.piles.update(b.loot, now)
     const team = b.players[id]?.team || 0
     this.badge.color.set(sides[team].color)
+    this.glow.opacity = 0.3 + 0.08 * Math.sin(now * 0.008)
     for (let i = 0; i < seats; i++) {
       const next = b.players[i],
         kind = next?.life && i !== id ? characterOf(next.team, next.figure) : -1
-      this.marks[i].visible = false
+      this.marks[i].visible = this.shields[i].visible = false
       if (next && !next.hp) this.reloading[i] = -Infinity
       // A seat changes character with its team or, in the free-for-all, with a new life.
       this.people[i].forEach((other, k) => {
@@ -294,6 +300,12 @@ export class View {
       if (team && next.team === team && next.hp) {
         this.marks[i].visible = true
         this.marks[i].position.set(x, y + (next.duck ? R.duck : R.height) + 0.3, z)
+      }
+      if (next.shielded && next.hp) {
+        const half = (next.duck ? R.duck : R.height) / 2
+        this.shields[i].visible = true
+        this.shields[i].position.set(x, y + half, z)
+        this.shields[i].scale.set(0.62, half + 0.16, 0.62)
       }
       const dy = next.yaw - old.yaw
       const since = now - this.reloading[i],

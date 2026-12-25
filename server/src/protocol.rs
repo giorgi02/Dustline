@@ -40,6 +40,13 @@ pub fn input(b: &[u8]) -> Option<Input> {
         weapon: b[11],
     })
 }
+/// Reads a vote for the next map as its index.
+pub fn vote(b: &[u8]) -> Option<usize> {
+    match *b {
+        [4, map] if (map as usize) < MAPS_LEN => Some(map as usize),
+        _ => None,
+    }
+}
 fn coord(out: &mut Vec<u8>, p: V) {
     for a in p {
         out.extend(((a * 100.).round() as i16).to_le_bytes())
@@ -67,6 +74,8 @@ struct Local {
     body: Body,
     guns: Guns,
     respawn: u8,
+    fall: Option<Fall>,
+    vote: Option<usize>,
 }
 #[derive(Default)]
 pub struct Frame {
@@ -74,6 +83,9 @@ pub struct Frame {
     time: u16,
     results: bool,
     map: u8,
+    /// The map that is ahead for the next round, and the votes for each.
+    next: u8,
+    votes: [u8; MAPS_LEN],
     active: u16,
     poses: [Pose; N],
     own: [Local; N],
@@ -93,6 +105,8 @@ impl Frame {
             time: g.remaining as u16,
             results: g.results.is_some(),
             map: g.map as u8,
+            next: g.next() as u8,
+            votes: g.votes(),
             rate,
             shown: g.shown(),
             ..Default::default()
@@ -107,7 +121,8 @@ impl Frame {
                 flags: p.body.duck as u8
                     | ((p.body.ground as u8) << 1)
                     | (p.stats.team << 2)
-                    | (p.figure << 4),
+                    | (p.figure << 4)
+                    | (((p.shield > 0) as u8) << 5),
                 hp: p.hp,
                 slot: p.guns.slot,
             };
@@ -120,6 +135,8 @@ impl Frame {
                 } else {
                     0
                 },
+                fall: p.fall,
+                vote: p.vote,
             };
         }
         for n in &g.nades {
@@ -200,7 +217,7 @@ impl Encoder {
         self.last = poses;
         let me = f.own[id];
         let mut b = Vec::with_capacity(
-            71 + f.nades.len() * 10
+            78 + f.nades.len() * 10
                 + f.loot.len()
                 + changed.count_ones() as usize * 15
                 + if scores { f.roster.len() } else { 0 },
@@ -227,6 +244,15 @@ impl Encoder {
         b.extend(me.guns.reserve);
         b.extend([me.guns.delay, me.guns.reload, me.respawn, me.guns.prime]);
         b.extend(me.guns.recoil.to_le_bytes());
+        if me.respawn > 0 {
+            b.extend(me.fall.map_or([NONE, 0, 0], |l| {
+                [l.by, l.weapon | (l.head as u8) << 7, l.metres]
+            }))
+        }
+        if f.results {
+            b.extend([f.next, me.vote.map_or(NONE, |map| map as u8)]);
+            b.extend(f.votes)
+        }
         for (i, p) in poses.iter().enumerate() {
             if changed & (1 << i) == 0 {
                 continue;

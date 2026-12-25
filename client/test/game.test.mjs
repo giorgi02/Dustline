@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import WebSocket from 'ws'
 import { once } from 'node:events'
-import { Decoder, join, input, scale } from '../src/protocol.ts'
+import { Decoder, join, input, scale, vote } from '../src/protocol.ts'
 import { step, speed, predict, keep, clear, setMap, maps, R } from '../src/physics.ts'
 import { sample, slash, stab, strikePose } from '../src/melee.ts'
 import { gripOf, palm, progress, reloadPose, reloads, slideAt } from '../src/reload.ts'
@@ -178,6 +178,29 @@ test('grenades in a state packet', () => {
     { id: 263, kind: 1, age: 80, p: [1.5, 0.07, -20] },
     { id: 8, kind: 2, age: 768, p: [0, 0, 0] },
   ])
+})
+test('the recap of an elimination and the votes in a state packet', () => {
+  assert.deepEqual([...vote(1)], [4, 1])
+  const packet = new Uint8Array(60 + 3 + 4 + 2)
+  packet[0] = 131
+  packet[54] = 90
+  packet.set([6, 128 + 1, 23], 60)
+  // Only the results carry the votes.
+  packet[1] = 1
+  packet.set([0, 255, 3, 2], 63)
+  const { fall, ballot } = new Decoder().read(packet.buffer)
+  assert.deepEqual(fall, { by: 6, weapon: 1, head: true, metres: 23 })
+  assert.deepEqual(ballot, { next: 0, own: 255, votes: [3, 2] })
+  const alive = new Decoder().read(new Uint8Array([131, ...new Array(61).fill(0)]).buffer)
+  assert.equal(alive.fall ?? alive.ballot, undefined)
+})
+test('a pose tells who cannot be hurt yet', () => {
+  const packet = new Uint8Array(60 + 15 + 2)
+  packet.set([131], 0)
+  packet[10] = packet[12] = 1
+  packet[60 + 12] = 2 | (1 << 2) | (1 << 5)
+  const { shielded, team, figure } = new Decoder().read(packet.buffer).players[0]
+  assert.deepEqual([shielded, team, figure], [true, 1, 0])
 })
 test('a click during a knife cooldown lands as soon as it ends', () => {
   const gun = { slot: 0, delay: 0, reload: 0, held: false, want: false, ammo: [30, 12, 0], reserve: [120, 60, 0], recoil: 0 }

@@ -170,7 +170,7 @@ impl Game {
     pub fn notices(&self) -> Vec<Notice> {
         self.events.iter().map(|e| self.notice(*e)).collect()
     }
-    fn notice(&self, event: Event) -> Notice {
+    fn notice(&self, mut event: Event) -> Notice {
         let e = &event;
         let (actor, victim) = (e.actor as usize, e.victim as usize);
         let gun = e.kind == 1 && e.weapon < 2;
@@ -195,6 +195,10 @@ impl Game {
         } else {
             by & hit | own
         };
+        if event.info & BLOCKED != 0 {
+            // It hurt nobody. The victim only served to tell who may know the exact place.
+            event.victim = NONE
+        }
         Notice {
             event,
             to,

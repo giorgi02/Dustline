@@ -14,6 +14,7 @@
   "maxSpeed": 9,
   "switch": 18,
   "headshot": 3.5,
+  "shield": 192,
   "blade": {
     "width": 0.15,
     "drop": 0.35,
@@ -32,7 +33,7 @@
     "cloud": 768
   },
   "heal": {
-    "wait": 320,
+    "wait": 448,
     "every": 6
   },
   "loot": {

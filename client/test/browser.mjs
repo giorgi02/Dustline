@@ -265,11 +265,20 @@ await run(async () => {
       p95: times[Math.floor(times.length * 0.95)],
     })
     if (process.argv.includes('--round')) {
-      const map = a.state.map
+      const map = a.state.map,
+        names = ['Sirocco', 'Khamsin']
       await p
         .locator('#next')
         .filter({ hasText: /Next match/ })
         .waitFor({ timeout: 310000 })
+      // The first vote would keep the map, the second one changes it.
+      const next = p.locator('#next')
+      if (await p.isVisible('#pause')) await p.click('#resume')
+      for (const pick of [map, 1 - map]) {
+        await p.keyboard.press(String(pick + 1))
+        await p.locator('#vote .own').filter({ hasText: names[pick] }).waitFor({ timeout: 1500 })
+        assert.match(await next.innerText(), new RegExp(names[pick], 'i'))
+      }
       await p.screenshot({ path: out + 'results.png' })
       assert.equal(await p.locator('#board tbody tr').count(), 2 + clients.length)
       await p.waitForSelector('#board', { state: 'hidden', timeout: 12000 })

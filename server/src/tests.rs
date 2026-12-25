@@ -145,7 +145,7 @@ fn seats_and_spawns() {
 #[test]
 fn figures_are_drawn_for_every_life() {
     // Bit 4 of the pose flags, after the header, life, position and aim.
-    let sent = |g: &Game| Encoder::default().encode(&Frame::new(g, 6400), 0)[60 + 12] >> 4;
+    let sent = |g: &Game| Encoder::default().encode(&Frame::new(g, 6400), 0)[60 + 12] >> 4 & 1;
     let first: Vec<_> = (1..=64)
         .map(|seed| {
             let mut g = Game::default();
@@ -698,13 +698,13 @@ fn teammates_are_spared_and_the_team_scores() {
     g.remaining = 1;
     g.step();
     let frame = Encoder::default().encode(&Frame::new(&g, 6400), 1);
-    assert_eq!(&frame[77..85], &[1, 1, 0, 0, 0, 1, 1, 1]);
+    assert_eq!(&frame[81..89], &[1, 1, 0, 0, 0, 1, 1, 1]);
     g.remaining = 1;
     g.step();
     assert_eq!(g.score, [0, 0]);
     // The pose flags carry the team above the stance bits.
     let frame = Encoder::default().encode(&Frame::new(&g, 6400), 1);
-    assert_eq!(frame[72], 2 | 1 << 2);
+    assert_eq!(frame[72], 2 | 1 << 2 | 1 << 5);
 }
 #[test]
 fn teams_hold_eight_each() {
@@ -1176,6 +1176,124 @@ fn health_returns_after_a_calm_while() {
         g.step()
     }
     assert_eq!(them(&g).hp, 100);
+}
+#[test]
+fn the_eliminated_learn_who_did_it() {
+    let mut g = setup();
+    place(&mut g, 0, [2., 0., 5.]);
+    place(&mut g, 1, [2., 0., 1.]);
+    // The three bytes only follow the header while the recipient is down.
+    let told = |g: &Game| {
+        let b = Encoder::default().encode(&Frame::new(g, 6400), 1);
+        (b[54], [b[60], b[61], b[62]])
+    };
+    assert_eq!(told(&g).0, 0);
+    // At the head.
+    drive(&mut g, FIRE, 0, 1);
+    assert_eq!(them(&g).hp, 0);
+    assert_eq!(told(&g), (128, [0, 128, 4]));
+    for _ in 0..RESPAWN {
+        g.step()
+    }
+    assert!(them(&g).hp == 100 && them(&g).fall.is_none());
+    // One's own grenade names oneself.
+    place(&mut g, 1, [2., 0., 1.]);
+    let down = Input {
+        pitch: -1.5,
+        ..cmd(1, 0, 3)
+    };
+    g.nades.push(Nade::throw(9, 1, false, [2., 0.5, 1.], &down, true, [0.; 3]));
+    for _ in 0..=R.throw.fuse {
+        g.step()
+    }
+    assert_eq!(them(&g).hp, 0);
+    assert_eq!(told(&g).1[..2], [1, 3]);
+}
+#[test]
+fn a_spawn_protects_until_it_wears_off_or_the_first_attack() {
+    let shield = |g: &mut Game, ticks| g.players[1].as_mut().unwrap().shield = ticks;
+    let mut g = setup();
+    assert_eq!(me(&g).shield, R.shield);
+    place(&mut g, 0, [2., 0., 5.]);
+    place(&mut g, 1, [2., 0., 1.]);
+    g.look();
+    // A round stops at the body, but nobody is told of a victim.
+    shield(&mut g, 2);
+    drive(&mut g, FIRE, 0, 1);
+    assert_eq!(them(&g).hp, 100);
+    assert_eq!((g.events[0].victim, g.events[0].info), (1, BLOCKED));
+    let told = g.notices()[0].for_seat(0).unwrap();
+    assert_eq!((told.victim, told.info), (NONE, BLOCKED));
+    assert!(told.end[2] > 1. && told.end[2] < 2.);
+    // Once it has worn off the same round eliminates.
+    drive(&mut g, 0, 0, 30);
+    assert_eq!(them(&g).shield, 0);
+    drive(&mut g, FIRE, 0, 1);
+    assert_eq!(them(&g).hp, 0);
+    // Neither the knife nor an explosion gets through.
+    place(&mut g, 0, [2., 0., 2.3]);
+    place(&mut g, 1, [2., 0., 1.]);
+    shield(&mut g, 1000);
+    drive(&mut g, 0, 2, 32);
+    let hits = cut(&mut g, FIRE);
+    assert!(hits.iter().any(|(_, e)| e.kind == 7 && e.info & BLOCKED != 0));
+    let down = Input {
+        pitch: -1.5,
+        ..cmd(1, 0, 3)
+    };
+    g.nades.push(Nade::throw(9, 0, false, [2., 0.5, 1.], &down, true, [0.; 3]));
+    for _ in 0..=R.throw.fuse {
+        g.step()
+    }
+    assert_eq!(them(&g).hp, 100);
+    // Moving, reloading and readying a grenade keep the protection. An attack gives it up at once.
+    for (weapon, keeps, attack) in [(0, 1 | RELOAD, FIRE), (2, 1, SLASH), (3, FIRE, 0)] {
+        let mut g = setup();
+        drive(&mut g, 0, weapon, 20);
+        g.players[0].as_mut().unwrap().guns.ammo[0] = 29;
+        drive(&mut g, keeps, weapon, 5);
+        assert!(me(&g).shield > 0, "weapon {weapon}");
+        g.players[0].as_mut().unwrap().guns.reload = 0;
+        drive(&mut g, attack, weapon, 1);
+        assert_eq!(me(&g).shield, 0, "weapon {weapon}");
+    }
+}
+#[test]
+fn votes_choose_the_next_map() {
+    assert_eq!(vote(&[4, 1]), Some(1));
+    for raw in [&[4][..], &[4, MAPS_LEN as u8], &[4, 0, 0], &[2, 0]] {
+        assert_eq!(vote(raw), None)
+    }
+    let mut g = seats([0, 0, 0]);
+    let turn = |g: &mut Game| {
+        g.remaining = 1;
+        g.step()
+    };
+    // Votes during a round do not count.
+    g.vote(0, 0);
+    turn(&mut g);
+    assert_eq!((g.votes(), g.next()), ([0, 0], 1));
+    g.vote(0, 0);
+    assert_eq!((g.votes(), g.next()), ([1, 0], 0));
+    // Between equals the rotation decides.
+    g.vote(1, 1);
+    assert_eq!((g.votes(), g.next()), ([1, 1], 1));
+    // A later vote replaces the first one, and a player who leaves takes theirs along.
+    g.vote(1, 0);
+    g.vote(2, 1);
+    assert_eq!((g.votes(), g.next()), ([2, 1], 0));
+    let frame = Encoder::default().encode(&Frame::new(&g, 6400), 2);
+    assert_eq!(&frame[60..64], &[0, 1, 2, 1]);
+    g.leave(1);
+    assert_eq!(g.next(), 1);
+    g.vote(2, 0);
+    turn(&mut g);
+    assert_eq!((g.map, g.votes()), (0, [0, 0]));
+    assert!(MAPS[0].spawns().contains(&me(&g).body.p));
+    // Without votes the rotation goes on.
+    turn(&mut g);
+    turn(&mut g);
+    assert_eq!(g.map, 1);
 }
 /// Eliminates the second player, who stands on the spot, with what they still carry.
 fn fell(g: &mut Game, p: V, ammo: [u8; SLOTS], reserve: [u8; SLOTS]) {
